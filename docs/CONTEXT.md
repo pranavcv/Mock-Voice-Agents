@@ -14,15 +14,18 @@ knowing which system to use, which is better on what, how each scales, and the a
 
 | | Single service | Three services (subsystems) |
 | --- | --- | --- |
-| Repo | `../netra-voice-agent` | `../netra-voice-subsystems` |
+| Repo | `../netra-voice-agent`, **`feat/livecall` only** (its `loadlab` branch) | `../netra-voice-subsystems` |
 | Shape | One HTTP worker (`POST /simulations`). It runs the whole call: persona pipeline (STT, LLM, TTS) and the connection to the agent under test (AUT) | Three LiveKit agent workers in one **LiveKit room per call**: `netra-voice-agent` (nva, the persona), `netra-bridge` (connects the AUT), `netra-recorder` (stereo MP3 to S3) |
-| Calls per process | Several calls share one Python process (`max_concurrent_sessions`, default 5). An earlier load test found a ceiling of about 1.6 cores per process (`netra-voice-agent/docs/scaling/`) | One OS process per call, per service: 3 processes per call |
+| Calls per process | One OS process per call, forked from a preloaded forkserver, with warm idle processes (`IDLE_CALL_PROCESSES`, default 2) and a cap per replica (`MAX_CONCURRENT_SESSIONS`) | One OS process per call, per service: 3 processes per call |
 | Extra infrastructure | None for websocket agents | A LiveKit server, Redis (per-run config), S3 (recordings) |
 | Dispatched by | The backend at commit `6622ffc2` and earlier (`VOICE_SIM_WORKER_BASE_URL`) | The current backend (removed the single-service path in `677ee660`) |
 
-Why this matters: a friend's earlier load test of the single service "worked" but the **audio stuttered**. The
-single service's own scaling notes explain a likely cause: when the shared event loop is starved, the persona drops
-audio. Audio quality under load is a first-class metric here, not an afterthought.
+**Out of scope:** the older single service on `dev`, where several calls share one Python process. It is not tested
+and not compared.
+
+Why this matters: a friend's earlier load test of the single service "worked" but the **audio stuttered** (that was the
+shared-process version; process per call is meant to fix it). Audio quality under load is a first-class metric here,
+not an afterthought.
 
 **Order of work:**
 1. The subsystems with the current setup.
@@ -176,8 +179,8 @@ These are relative numbers for sanity, not for sizing (one 12-core laptop shared
    the bridge and recorder). To confirm with an A/B run.
 5. **The bridge and recorder cost about 115-126 MiB per call just to relay or record audio** (a full Python process
    per call). Running their jobs in a thread executor might cut this a lot. Worth testing; it decides pod counts.
-6. **Single service, from its own docs:** a starved event loop drops persona audio. That is the suspected source of
-   the stutter seen before.
+6. **Single service, from its own docs:** a starved event loop drops persona audio. That was the shared-process version;
+   whether process per call removes the stutter is one of the things this test measures.
 
 ---
 
