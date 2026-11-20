@@ -31,10 +31,14 @@ LIVEKIT_PORT="${LIVEKIT_PORT:-7880}"
 AUT_PORT="${AUT_PORT:-18865}"
 PROVIDERS_PORT="${PROVIDERS_PORT:-18866}"
 LIVEKIT_CONTAINER="netra-livekit-dev"
+# Pinned: the same livekit-server as the staging campaign (RUNBOOK.md). A container from another image is recreated.
+LIVEKIT_IMAGE="livekit/livekit-server:v1.13.11"
 LIVEKIT_CONFIG="$ROOT/deploy/livekit-local.yaml"
 
-# name:subsystems-folder:script:preload-local-inference (empty = livekit-agents default)
-WORKERS=("nva:netra-voice-agent:netra-voice-agent:" "bridge:netra-bridge:bridge:0" "recorder:netra-recorder:recorder:0")
+# name:subsystems-folder:script:preload-local-inference (empty = livekit-agents default):PROMETHEUS_PORT
+# Metrics ports match deploy/prometheus/targets/workers.json.
+WORKERS=("nva:netra-voice-agent:netra-voice-agent::9100" "bridge:netra-bridge:bridge:0:9102"
+  "recorder:netra-recorder:recorder:0:9103")
 MOCKS=(aut providers)
 
 say() { printf '\033[1m%s\033[0m %s\n' "$1" "${2:-}"; }
@@ -93,6 +97,11 @@ EOF
 livekit_up() {
   local state
   state="$(docker inspect -f '{{.State.Running}}' "$LIVEKIT_CONTAINER" 2>/dev/null || echo missing)"
+  if [[ "$state" != "missing" && "$(docker inspect -f '{{.Config.Image}}' "$LIVEKIT_CONTAINER")" != "$LIVEKIT_IMAGE" ]]; then
+    say "livekit" "container uses another image; recreating it with $LIVEKIT_IMAGE"
+    docker rm -f "$LIVEKIT_CONTAINER" >/dev/null
+    state=missing
+  fi
   if [[ "$state" == "true" ]]; then
     say "livekit" "already running ($LIVEKIT_CONTAINER)"
     return
@@ -105,7 +114,7 @@ livekit_up() {
       --add-host host.docker.internal:host-gateway \
       -p "$LIVEKIT_PORT:7880" -p 7881:7881 -p 7882:7882/udp \
       -v "$LIVEKIT_CONFIG:/etc/livekit.yaml:ro" \
-      livekit/livekit-server --dev --config /etc/livekit.yaml --bind 0.0.0.0 >/dev/null
+      "$LIVEKIT_IMAGE" --dev --config /etc/livekit.yaml --bind 0.0.0.0 >/dev/null
   fi
   for _ in $(seq 1 20); do
     curl -s -o /dev/null "http://127.0.0.1:$LIVEKIT_PORT" && { say "livekit" "up on :$LIVEKIT_PORT (webhooks -> backend :3002)"; return; }
@@ -139,21 +148,19 @@ workers_up() {
   # shellcheck disable=SC1091
   set -a; source "$STATE_DIR/worker.env"; set +a
   unset VIRTUAL_ENV
-  local spec name dir script preload bin
+  local spec name dir script preload port bin
+  local -a envs
+  say "subsystems" "$(git -C "$SUBSYSTEMS_DIR" rev-parse --abbrev-ref HEAD) @ $(git -C "$SUBSYSTEMS_DIR" rev-parse --short HEAD)"
   for spec in "${WORKERS[@]}"; do
-    IFS=: read -r name dir script preload <<<"$spec"
+    IFS=: read -r name dir script preload port <<<"$spec"
+    alive "$name" && { say "$name" "already running (pid $(pid_of "$name"))"; continue; }
+    # Always sync to the lockfile, so a worker never runs dependencies older than the checked-out code.
+    (cd "$SUBSYSTEMS_DIR/$dir" && uv sync -q --frozen) || die "uv sync failed in $SUBSYSTEMS_DIR/$dir"
     bin="$SUBSYSTEMS_DIR/$dir/.venv/bin/$script"
-    if [[ ! -x "$bin" ]]; then
-      say "$name" "installing dependencies (uv sync)"
-      (cd "$SUBSYSTEMS_DIR/$dir" && uv sync -q)
-    fi
-    if [[ -n "$preload" ]]; then
-      # Same as the bridge and recorder images: they use no VAD, so skip preloading ~400 MiB of models.
-      start_proc "$name" "$STATE_DIR/$name.log" "$SUBSYSTEMS_DIR/$dir" \
-        env LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE="$preload" "$bin" dev
-    else
-      start_proc "$name" "$STATE_DIR/$name.log" "$SUBSYSTEMS_DIR/$dir" "$bin" dev
-    fi
+    envs=(PROMETHEUS_PORT="$port")
+    # Same as the bridge and recorder images: they use no VAD, so skip preloading ~400 MiB of models.
+    [[ -n "$preload" ]] && envs+=(LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE="$preload")
+    start_proc "$name" "$STATE_DIR/$name.log" "$SUBSYSTEMS_DIR/$dir" env "${envs[@]}" "$bin" dev
   done
 }
 
@@ -224,11 +231,15 @@ cmd_down() {
 cmd_status() {
   local spec name state
   state="$(docker inspect -f '{{.State.Status}}' "$LIVEKIT_CONTAINER" 2>/dev/null || echo missing)"
-  printf '  %-10s %s\n' livekit "$state"
+  printf '  %-10s %s (%s)\n' livekit "$state" "$(docker inspect -f '{{.Config.Image}}' "$LIVEKIT_CONTAINER" 2>/dev/null)"
+  printf '  %-10s %s @ %s\n' subsystems "$(git -C "$SUBSYSTEMS_DIR" rev-parse --abbrev-ref HEAD)" \
+    "$(git -C "$SUBSYSTEMS_DIR" rev-parse --short HEAD)"
   for spec in "${WORKERS[@]}"; do
     name="${spec%%:*}"
     if alive "$name"; then
       grep -q "registered worker" "$STATE_DIR/$name.log" 2>/dev/null && state="running, registered" || state="running, not registered yet"
+      curl -sf -o /dev/null -m 2 "http://127.0.0.1:${spec##*:}/metrics" && state+=", metrics :${spec##*:}" \
+        || state+=", no metrics on :${spec##*:}"
       printf '  %-10s %s (pid %s)\n' "$name" "$state" "$(pid_of "$name")"
     else
       printf '  %-10s %s\n' "$name" "stopped"

@@ -101,26 +101,34 @@ websocket agents: `create_remote_agent` is for text agents and refuses `127.0.0.
 
 ---
 
-## 4. Branches (created, not checked out, not pushed)
+## 4. Branches (local only, not pushed; state as of 2026-11-21)
 
-| Repo | Branch | Base | Purpose |
+| Repo | Branch | Contents | Purpose |
 | --- | --- | --- | --- |
-| combat-ai-core | `loadlab-multi-service` | `develop` `08bcfc94` | Backend for the subsystems runs |
-| combat-ai-core | `loadlab-single-service` | `6622ffc2` (parent of `677ee660`, which removed the worker path) | Backend that dispatches to the single service. About two weeks older; **needs its own database** (schema differs) |
-| netra-voice-subsystems | `loadlab` | `develop` `7faf2ac` ("Optimize cpu usage for netra-voice-agent (#11)") | Changes to the subsystems for the tests |
-| netra-voice-agent | `loadlab` | `origin/dev` `213577b` (with Smallest AI; **without** `feat/add-murf-ai`). Upstream tracking removed | Parity changes to the single service |
+| netra-voice-subsystems | `loadlab` (**checked out**) | `develop` `7faf2ac` (latest as of the 2026-11-21 fetch) + `68ecbbe` standard AUT event vocabulary + `0fdc288` `PROMETHEUS_PORT` (cherry-picked from `feat/prometheus-port`; CHANGELOG conflict kept both entries). `make check` passes | The three-service system under test |
+| netra-voice-agent | `loadlab` (**checked out**) | Same as `feat/livecall` `609be1f`: process per call, forkserver, listen rooms. Without `dev`'s Smallest AI, custom tone and Murf (not needed for the test; merging conflicts) | The single service under test |
+| combat-ai-core | `loadlab-multi-service` | `develop` `08bcfc94`. `origin/develop` has 5 newer commits, one in `voice-simulation` (list pagination) | Backend for the subsystems runs |
+| combat-ai-core | `loadlab-single-service` | `6622ffc2` (parent of `677ee660`, which removed the worker path). Older schema: **needs its own database** | Backend that dispatches to the single service (chosen over `feat/livecall` below) |
+| combat-ai-core | `feat/livecall` | `e01b48ff`: live listen on top of a feature branch with 18 unrelated commits | Not used for the test; switch to it only to listen to single-service calls live |
 
-Also in netra-voice-subsystems: branch `feat/prometheus-port` (commit `09ab432`, in the worktree
-`.claude/worktrees/agent-a7dad90c088b3838c`). It adds an optional `PROMETHEUS_PORT` to all three services (livekit-agents
-job count, worker load against the 0.7 admission threshold, process start time). `make check` passes; not pushed.
-An empty leftover branch `worktree-agent-a7dad90c088b3838c` can be deleted.
+- `feat/standard-events` holds the events commit `68ecbbe`. `stash@{0}` in netra-voice-subsystems is an older subset
+  of it and can be dropped. The empty branch `worktree-agent-a7dad90c088b3838c` can be deleted.
+- The loadlab contract tests import the bridge from the netra-voice-subsystems working tree, so they test whatever is
+  checked out there (`loadlab`).
+- `git fetch` works here through `gh`: `git -c credential.helper='!gh auth git-credential' fetch`.
 
-The events refactor (36 files: the standard AUT event vocabulary, `docs/websocket-protocol.md`, the new
-`netra-bridge/src/bridge/events/*` modules and tests) is **staged but not committed** on branch
-`feat/standard-events` in netra-voice-subsystems (created from `develop` `7faf2ac`; that is the checked-out
-branch). `make check` passes on it. `CHANGELOG.md` was repaired after a conflicted `git stash pop`. `stash@{0}` is
-the same work as a backup: drop it after committing. The loadlab contract tests import the bridge from that working
-tree.
+### Runtime pinning (what actually runs)
+
+- `scripts/local-stack.sh` runs the workers from the netra-voice-subsystems checkout, runs `uv sync --frozen` before
+  each start (so their dependencies always match the lockfiles; livekit-agents 1.8.11, Python 3.13), prints the branch
+  and commit, and sets `PROMETHEUS_PORT` 9100 / 9102 / 9103 (`status` checks each `/metrics`).
+- LiveKit is pinned to `livekit/livekit-server:v1.13.11` (same as staging); a container from another image is
+  recreated on `up`. It used to run an unpinned `latest` pulled two months earlier.
+- The workers are not containers locally, so no worker image can be stale. Images to rebuild before Phase C: the
+  single service's `netra-voice-agent-voice-agent:latest` is 7 weeks old (from `dev`, not `feat/livecall`), and
+  `netra-voice-loadlab:local` predates the first commit.
+- A leftover `egress-memtest` compose stack (old `recorder-memtest:local` image, host network, 1 CPU) was running for
+  31 h and was stopped (not removed): `docker compose -p egress-memtest start` brings it back.
 
 ---
 
@@ -233,112 +241,116 @@ Same corpus, mocks, scenarios and call length for both.
 
 ## 9. Single service: gaps to close for parity
 
-From a read-only comparison on 2026-11-20 of `netra-voice-agent` (as checked out on `feat/add-murf-ai`; the
-`loadlab` branch is `origin/dev`, the same apart from Murf) against the subsystems. "A" is the single service, "B"
-the subsystems.
+Re-checked on 2026-11-21 against what we test: netra-voice-agent `feat/livecall` `609be1f` (its `loadlab` branch).
+"A" is the single service, "B" the subsystems (`loadlab`). Paths are at `609be1f`. Code was read, not run; line
+numbers are approximate.
 
-**First decision: which A to test.**
-- The code on `dev` / `feat/add-murf-ai` is **one process, with calls as asyncio tasks** (`MAX_CONCURRENT_SESSIONS`
-  default 5, 503 at capacity).
-- Branch **`feat/livecall`** (commit `609be1f`) has a **process-per-call** runtime: forkserver, preloaded modules,
-  `idle_call_processes=2`, a loop monitor. A's untracked `docs/` describe that branch.
+**Verdict:** the mock AUT connects to A, but A speaks the old event vocabulary and runs an older SDK. A fair run is not
+possible yet. Livecall changes none of the protocol gaps, and adds test-design items (process cap, forkserver, loop
+monitor).
 
-These are different architectures; pick deliberately, or test both.
-
-**The verdict:** the mock AUT connects, streams audio both ways and hangs up against A. But A speaks an older event
-vocabulary, and A's older livekit-agents gets no audio from the fake TTS. So today a fair run is not possible.
-
-### MUST (to make the test possible and fair)
-1. **`call.started`** (`src/protocols/custom.py:58-102`): read top-level `platformSessionId` (A reads only `callId`)
-   and top-level `sampleRate` (A reads `config.audioFormat.sampleRate`); handle `call.session`.
-   - Without `callId`, A never opens its audio uploader (`src/transport/custom_websocket.py:215-217`). It reports no
-     audio and no `platformSessionId`, and does less work per call than B.
-2. **Event names** (`custom.py:22-31, 107-119`): `transcript.final` and `speech.started` / `speech.stopped` with
-   `role: "bot"`. A expects `final.transcript`, `speech.state` and `role: "agent"`. `tool.call`, `tool.result` and
-   `speech.interrupted` are ignored today.
-3. **`call.ended`** (`custom.py:125-153`): map B's reasons (`aut_ended`, `user_ended`, `max_duration`,
-   `silence_timeout`, `transferred`, `aut_error`, `transport_closed`, `unknown`) and read `rawReason`. Today
-   `user_ended` (our own hangup echoed back) is counted as the AUT hanging up.
-4. **SDK version:** A runs livekit-agents **1.6.10** and Python 3.12 (unpinned `requirements.txt`); B runs 1.8.11 and
-   Python 3.13. A's OpenAI TTS always uses SSE and decodes as `audio/{response_format}`; B picks the decoder by
-   Content-Type. Move A to 1.8.11 and 3.13. Otherwise the comparison mixes SDK differences into architecture
-   differences.
+### MUST (to make the test possible and fair), all still open
+1. **`call.started`** (`src/protocols/custom.py:58-102`):
+   - read the top-level `platformSessionId` and `sampleRate`, and handle `call.session`. A reads `callId` and
+     `config.audioFormat.sampleRate`;
+   - without `callId`, the audio uploader never opens (`src/transport/custom_websocket.py:215-219`,
+     `src/audio/sender.py:259`).
+2. **Event names** (`custom.py:24-31, 110-119`):
+   - `transcript.final`, `speech.started` / `speech.stopped`, and `role: "bot"`. A expects `final.transcript`,
+     `speech.state` and `agent`;
+   - `tool.*` and `speech.interrupted` are ignored.
+3. **`call.ended`** (`custom.py:125-153`): map B's reasons and read `rawReason`. Today `user_ended` (our own hangup)
+   counts as the AUT hanging up.
+4. **SDK and Python:**
+   - `livekit-agents` is unpinned (`requirements.txt`); the image is `python:3.12-slim`; the local `.venv` has 1.6.10.
+     B is 1.8.11 on 3.13;
+   - after the upgrade, re-record the forkserver's preload list (`tools/record_preload.py`;
+     `src/runtime/preload_modules.txt`, about 3,300 modules). A failed preload import is skipped silently, and a call
+     then pays the import on its own loop (about 2 s).
 5. **Harness:**
-   - raise `MAX_CONCURRENT_SESSIONS` and handle 503 + `Retry-After` in the driver;
-   - the fake callback must accept A's report POST **and** its streamed audio (`POST {callback.url}/audio`,
-     ~32 KB/s per leg; 5 failures stop the stream);
-   - the dispatch carries `pipeline.*.encryptedApiKey` and is authorized with `Bearer COMMON_ENCRYPTION_KEY`.
+   - `MAX_CONCURRENT_SESSIONS` defaults to 5, maximum 100 (`src/config/settings.py:41`);
+   - at capacity A answers 503 with `Retry-After: 30`; while draining, 503 with 60 (`src/controllers/simulation.py:65-78`);
+   - the fake callback takes the report POST and `POST {url}/audio` (5 consecutive failures stop the stream);
+   - requests are authorised with `Bearer COMMON_ENCRYPTION_KEY`.
 
-### SHOULD (parity of behaviour and work per call)
-- **Max-duration clock:** A starts it at session start (`src/core/session.py:265-275`); B at the bridge's audio
-  track. Start it at audibility in A (B's docs say "first audio", and its code is slightly earlier).
-- **AUT-never-audible timeout:** in A it is counted from runner start and fixed at 90 s; make it count from connect
-  and be configurable, like B.
-- **End-of-call report:** A sends no transcript at all, uses `endReason` / `completedAt`, and lacks `integrationType`
-  / `artifact`. Build B's report (the AUT's transcript if a bot line arrived, else its own; tool calls; size bound;
-  30 s retry budget). It costs CPU and memory that B already pays.
-- **Recording:** A posts two raw PCM legs to the control plane (no mixing, no MP3) and only for websocket calls. B
-  streams 16 kHz stereo MP3 to S3 for every call. Either match B or record in neither for the test.
+### SHOULD (parity of behaviour and work per call), all still open
+- **Max-duration clock** starts after `session.start`, not at audibility (`src/core/session.py:283-288`).
+- **AUT-never-audible timeout** counts from runner start and is fixed at 90 s (`src/core/helpers.py:43`,
+  `watchdog.py:37-44`).
+- **End-of-call report:**
+  - it has no transcript, no tool calls, no `integrationType` and no `artifact`, and uses `endReason` / `completedAt`
+    (`src/core/result.py:60-82`);
+  - build B's report.
+- **Recording:**
+  - only websocket calls are recorded, as two 16 kHz PCM legs posted to the control plane, with no mix and no MP3
+    (`src/audio/recorder.py`);
+  - match B or record in neither.
 - **Smaller items:**
-  - log turn text at DEBUG (A logs it at INFO, which matters under load);
-  - 40 ms noise frames like B;
-  - same endpointing default (A uses 3.0 s for Vapi; websocket is 2.0 s in both).
-- **The silence-during-monologue bug exists in A too** (`session.py:360-377`, `watchdog.py:46-57`). Fix it in both
-  or neither.
+  - turn text is logged at INFO;
+  - frames are 20 ms (B uses 40 ms);
+  - endpointing is 2.0 s on websocket, the same as B.
+- **Silence-during-monologue bug** is also in A (`session.py:373-376`, `custom_websocket.py:156-158`,
+  `watchdog.py:46-57`). Fix it in both or in neither.
+
+### New with livecall (test design)
+- **Process per call, with a hard cap per replica:**
+  - beyond the cap, A answers 503 (`src/runtime/pool.py:153-154`);
+  - `IDLE_CALL_PROCESSES` defaults to 2. Calls beyond the idle processes fork during dispatch and then load the VAD:
+    this is startup latency in the spike test. Each idle process costs about one call's memory. Set it deliberately.
+- **Forkserver preload** (av, plugins, numpy, the recorded module list, TLS context, `gc.freeze()`); `/healthz` waits
+  for it. **Measure memory as the whole process tree** (PSS), not the main PID.
+- **Supervision:**
+  - a call that overruns `max_duration` plus a grace period gets SIGTERM, then SIGKILL;
+  - a call whose process dies before it reports is reported failed (`pool.died`);
+  - count both as failures.
+- **Loop monitor, always on, with no flag** (`child.py:67`, `app.py:39`):
+  - it dumps stacks with `faulthandler` on stalls;
+  - known segfault: A's untracked `docs/known-issues/loop-monitor-segfault.md`. An earlier load test lost 13 of 27
+    workers;
+  - under CPU pressure it can turn a stall into a failed call. **Decide before testing:** patch it off for the run, or
+    keep it and report it;
+  - it writes logs only, with no Prometheus endpoint.
+- **Listen endpoint** (`POST /simulations/{id}/listen`): small idle cost (a tap per call, a lookup per frame). Leave
+  it unused; B has no equivalent.
+- **Drain:** `drain_timeout_seconds` 900, compose `stop_grace_period: 16m`. Plan replica restarts between runs.
+- **A has its own harness** (`tools/procpool/bench.py`, `tools/loadtest/`). Useful as a cross-check, but it does not
+  speak B's vocabulary.
 
 ### NICE TO HAVE
-- Metrics on both: B's `PROMETHEUS_PORT` branch, and an equivalent or the `feat/livecall` loop monitor in A. Note
-  its known segfault on stack dumps.
-- Keep unknown standard events in a raw list for debugging.
-- Vapi parity (48 kHz, `clientMessages`, end-call through the control URL), only if Vapi is ever compared.
+- Metrics for A: add Prometheus, or use cAdvisor or `tools/procpool/bench.py`'s process-tree sampling.
+- Keep unknown standard events in a raw list (today `custom.py` drops them).
+- Vapi parity, only if Vapi is ever compared.
 
 ### Differences to report, not fix (they are the architectures)
-- A's websocket path has **no LiveKit SFU, no Redis, no Opus or 48 kHz hops**; B has two SFU hops (nva ↔ bridge).
-- A has HTTP dispatch with backpressure (503) and idempotency, and `/healthz` with capacity. B relies on LiveKit
-  dispatch and the workers' load.
-- A paces incoming AUT audio and fills silence on its outgoing line.
-- A has extra providers (Smallest, Murf) and a `custom` personality.
+- A's websocket path has no SFU, Redis, Opus or 48 kHz hops (`custom_websocket.py` builds no RoomIO). B has two SFU
+  hops (nva ↔ bridge).
+- A has HTTP dispatch with 503 backpressure and idempotency, and `/healthz` reports `inFlight` / `capacity`. B relies
+  on LiveKit dispatch and worker load.
+- **Process per call in A** (crash isolation; about one call's memory per process, plus idle processes) against B's
+  three job processes per call across three workers.
+- Livecall lacks `dev`'s Smallest AI, Murf and custom tone. This does not matter with the mocks (OpenAI path only).
 
 ---
 
 ## 10. Decisions (2026-11-21)
 
 - **Single service to test: `feat/livecall`** (process per call) in netra-voice-agent. It is the real one; the
-  single-process `dev` code is not tested. Section 9's gap list was written against `dev` and must be re-checked on
-  `feat/livecall`.
+  single-process `dev` code is not tested. Section 9 is re-checked against `feat/livecall`.
 - **The report lives in this repo** as Markdown, updated as tests run. A final artifact is made only when the tests are
   declared done.
 - **This repo is committed** (`main`, local).
 
-### Branch state (checked 2026-11-21, against remote refs as last fetched; `git fetch` needs credentials here)
-
-- **netra-voice-agent `feat/livecall`** (`609be1f`, local only, not pushed): one commit on top of four commits that are
-  already on `dev` under other hashes (via `fix/custom-personality`). Compared with `origin/dev` it lacks Smallest AI
-  (`213577b`) and the custom-tone fix (`c498cf5`). Merging `dev` into it conflicts (`AGENTS.md` and source files).
-  Its `POST /simulations` contract is the same as before; it adds `POST /simulations/{id}/listen` (optional).
-  The `loadlab` branch there is still `origin/dev` and does not contain `feat/livecall`.
-- **combat-ai-core `feat/livecall`** (`e01b48ff`, local only): the backend side of live listen (Netra-owned listen
-  rooms), on top of a feature branch, so it carries 18 unrelated commits not on `develop`. It still dispatches to the
-  single service. Its voice-simulation code differs from `loadlab-single-service` in 9 files (live listen; no `custom`
-  personality).
-- **combat-ai-core `loadlab-multi-service`** = `develop` `08bcfc94`; **`loadlab-single-service`** = `6622ffc2`. Both fine.
-- **netra-voice-subsystems `loadlab`** = `develop` `7faf2ac`. It does **not** contain the standard-events refactor
-  (staged, uncommitted, on `feat/standard-events`) or `feat/prometheus-port`. The mock AUT speaks the new event
-  vocabulary, so the tested subsystems need that refactor. `stash@{0}` is an older subset of the staged work.
+- **Branches:** the subsystems' `loadlab` has the events refactor and `PROMETHEUS_PORT` on latest `develop`;
+  netra-voice-agent's `loadlab` is `feat/livecall`. Single-service runs use the backend branch
+  `loadlab-single-service` (its dispatch contract is the one `feat/livecall` serves; live listen is optional). See
+  section 4.
 
 ## 11. Open questions
 
 1. **Single-service runs:** through `loadlab-single-service` (separate database, results in a UI) or the driver
    directly (results in files)?
-2. **Commit the subsystems' events refactor** (staged on `feat/standard-events`, needs a ticket number) and bring it
-   and `feat/prometheus-port` into the subsystems' `loadlab` branch, so the tested code is a known commit?
-3. **netra-voice-agent `loadlab` branch:** recreate it from `feat/livecall` (it has no commits of its own), and decide
-   whether to bring in `dev`'s Smallest AI and custom-tone commits (conflicts).
-4. **Backend for single-service runs:** `loadlab-single-service`, or combat-ai-core `feat/livecall` (live listen, but
-   18 unrelated commits)?
-5. **Give this repo a remote?**
-6. **Lower `VOICE_SIM_RUN_CONCURRENCY`** to about 8 for laptop runs?
-7. **The workers running now are from before the 2026-11-20 pull** of netra-voice-subsystems. That pull brought
-   "Optimize cpu usage for netra-voice-agent (#11)", "Attempt to reduce cpu utilization of recorder (#10)" and
-   "Reduce audio stuttering warnings ... (#8)". Restart them before measuring: `scripts/local-stack.sh restart`. The
-   `loadlab` branch already includes those commits.
+2. **Give this repo a remote?**
+3. **Lower `VOICE_SIM_RUN_CONCURRENCY`** to about 8 for laptop runs?
+4. **The backend you run** is your `develop` checkout with local changes, not `loadlab-multi-service`. They are the
+   same commit (`08bcfc94`), so subsystems runs can use it as is; move both to the latest `develop` (5 commits, needs
+   `npm run migration:run:all`) only if wanted.
