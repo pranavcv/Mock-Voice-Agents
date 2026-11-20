@@ -1,0 +1,1357 @@
+{
+ "uid": "loadlab-voice",
+ "title": "Voice load test",
+ "tags": [
+  "loadlab"
+ ],
+ "timezone": "browser",
+ "schemaVersion": 39,
+ "refresh": "10s",
+ "time": {
+  "from": "now-1h",
+  "to": "now"
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Load steps",
+    "datasource": {
+     "type": "grafana",
+     "uid": "-- Grafana --"
+    },
+    "enable": true,
+    "iconColor": "orange",
+    "target": {
+     "type": "tags",
+     "tags": [
+      "loadlab"
+     ],
+     "limit": 500,
+     "matchAny": true
+    }
+   }
+  ]
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "group",
+    "label": "Service label",
+    "type": "custom",
+    "query": "container_label_com_docker_compose_service,container",
+    "current": {
+     "text": "container_label_com_docker_compose_service",
+     "value": "container_label_com_docker_compose_service"
+    },
+    "options": []
+   }
+  ]
+ },
+ "panels": [
+  {
+   "type": "row",
+   "title": "Load",
+   "id": 1,
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 0
+   }
+  },
+  {
+   "type": "timeseries",
+   "id": 2,
+   "title": "Concurrent calls",
+   "description": "Calls the mock AUT has open, and jobs each worker is running.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 1
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum(loadlab_aut_active_calls)",
+     "legendFormat": "mock AUT open calls"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "B",
+     "expr": "sum by (service) (lk_agents_active_job_count)",
+     "legendFormat": "{{service}} jobs"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 3,
+   "title": "Worker load (admission stops at 0.7)",
+   "description": "livekit-agents' CPU moving average. Above 0.7 a worker refuses new jobs (production mode).",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 1
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5,
+      "thresholdsStyle": {
+       "mode": "line"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 0.7
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "lk_agents_worker_load",
+     "legendFormat": "{{service}} {{instance}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 4,
+   "title": "Job process start time p95",
+   "description": "Cold starts when NUM_IDLE_PROCESSES warm processes run out.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 1
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "histogram_quantile(0.95, sum by (le, service) (rate(lk_agents_proc_initialize_duration_seconds_bucket[5m])))",
+     "legendFormat": "{{service}}"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "B",
+     "expr": "lk_agents_child_process_count",
+     "legendFormat": "{{service}} processes"
+    }
+   ]
+  },
+  {
+   "type": "row",
+   "title": "Resources per service (cAdvisor)",
+   "id": 5,
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 9
+   }
+  },
+  {
+   "type": "timeseries",
+   "id": 6,
+   "title": "CPU (cores)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 10
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by ($group) (rate(container_cpu_usage_seconds_total{$group=~\"netra-.*\"}[1m]))",
+     "legendFormat": "{{$group}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 7,
+   "title": "Memory (working set)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 10
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by ($group) (container_memory_working_set_bytes{$group=~\"netra-.*\"})",
+     "legendFormat": "{{$group}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 8,
+   "title": "Network (bytes/s)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 10
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "Bps",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by ($group) (rate(container_network_receive_bytes_total{$group=~\"netra-.*\"}[1m]))",
+     "legendFormat": "{{$group}} rx"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "B",
+     "expr": "sum by ($group) (rate(container_network_transmit_bytes_total{$group=~\"netra-.*\"}[1m]))",
+     "legendFormat": "{{$group}} tx"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 9,
+   "title": "CPU per concurrent call (cores)",
+   "description": "Includes each worker's idle baseline: read the slope across steps, not one value.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 18
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by ($group) (rate(container_cpu_usage_seconds_total{$group=~\"netra-.*\"}[1m])) / scalar(clamp_min(sum(loadlab_aut_active_calls), 1))",
+     "legendFormat": "{{$group}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 10,
+   "title": "Memory per concurrent call",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 18
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by ($group) (container_memory_working_set_bytes{$group=~\"netra-.*\"}) / scalar(clamp_min(sum(loadlab_aut_active_calls), 1))",
+     "legendFormat": "{{$group}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 11,
+   "title": "CPU throttling",
+   "description": "Non-zero means the CPU limit is binding: audio timing will suffer.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 18
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by ($group) (rate(container_cpu_cfs_throttled_seconds_total{$group=~\"netra-.*\"}[1m]))",
+     "legendFormat": "{{$group}}"
+    }
+   ]
+  },
+  {
+   "type": "row",
+   "title": "Call quality, seen from the agent's side (mock AUT)",
+   "id": 12,
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 26
+   }
+  },
+  {
+   "type": "timeseries",
+   "id": 13,
+   "title": "Persona response time",
+   "description": "End of the agent's speech to start of the persona's reply, as heard on the uplink. Includes nva's endpointing delay (default 2 s): watch how it moves with load.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 27
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "histogram_quantile(0.5, sum by (le) (rate(loadlab_aut_persona_response_seconds_bucket[2m])))",
+     "legendFormat": "p50"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "B",
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(loadlab_aut_persona_response_seconds_bucket[2m])))",
+     "legendFormat": "p95"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 14,
+   "title": "Uplink audio continuity",
+   "description": "Frames from the bridge (nva's audio). Gaps mean nva or the bridge starved.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 27
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "rate(loadlab_aut_uplink_gaps_over_100ms_total[1m])",
+     "legendFormat": "gaps > 100 ms /s"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "B",
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(loadlab_aut_uplink_interarrival_seconds_bucket[1m])))",
+     "legendFormat": "frame interval p99"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 15,
+   "title": "Calls ending, by cause (per min)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 27
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by (end) (rate(loadlab_aut_calls_total[1m])) * 60",
+     "legendFormat": "{{end}}"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "B",
+     "expr": "sum(rate(loadlab_aut_handshakes_total{result!=\"ok\"}[1m])) * 60",
+     "legendFormat": "handshakes refused"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 16,
+   "title": "Turns and interruptions (per min)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 35
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "rate(loadlab_aut_bot_turns_total[1m]) * 60",
+     "legendFormat": "agent turns"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "B",
+     "expr": "rate(loadlab_aut_interruptions_total[1m]) * 60",
+     "legendFormat": "barge-ins"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "C",
+     "expr": "rate(loadlab_aut_reprompts_total[1m]) * 60",
+     "legendFormat": "reprompts (persona silent)"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 17,
+   "title": "Events sent to the bridge (per s)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 35
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by (type) (rate(loadlab_aut_events_sent_total[1m]))",
+     "legendFormat": "{{type}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 18,
+   "title": "end_call from the fake LLM (per min)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 35
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by (goal) (rate(loadlab_provider_end_call_tool_calls_total[1m])) * 60",
+     "legendFormat": "{{goal}}"
+    }
+   ]
+  },
+  {
+   "type": "row",
+   "title": "Fake providers",
+   "id": 19,
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 43
+   }
+  },
+  {
+   "type": "timeseries",
+   "id": 20,
+   "title": "Requests (per s)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 44
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by (endpoint, status) (rate(loadlab_provider_requests_total[1m]))",
+     "legendFormat": "{{endpoint}} {{status}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 21,
+   "title": "Response time p95",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 44
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "histogram_quantile(0.95, sum by (le, endpoint) (rate(loadlab_provider_response_seconds_bucket[2m])))",
+     "legendFormat": "{{endpoint}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 22,
+   "title": "In flight",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 44
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by (endpoint) (loadlab_provider_inflight)",
+     "legendFormat": "{{endpoint}}"
+    }
+   ]
+  },
+  {
+   "type": "row",
+   "title": "Mock health (must stay flat, or the result measures the mocks)",
+   "id": 23,
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 52
+   }
+  },
+  {
+   "type": "timeseries",
+   "id": 24,
+   "title": "Event-loop lag p99",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 53
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5,
+      "thresholdsStyle": {
+       "mode": "line"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 0.02
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "histogram_quantile(0.99, sum by (le, component) (rate(loadlab_loop_lag_seconds_bucket[1m])))",
+     "legendFormat": "{{component}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 25,
+   "title": "Downlink frames sent after playout time (per s)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 53
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "rate(loadlab_aut_pacer_lateness_seconds_count[1m]) - ignoring(le) rate(loadlab_aut_pacer_lateness_seconds_bucket{le=\"0.001\"}[1m])",
+     "legendFormat": "late frames /s"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 26,
+   "title": "Mock CPU (cores)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 53
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5,
+      "thresholdsStyle": {
+       "mode": "line"
+      }
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 0.8
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by (job, instance) (rate(process_cpu_seconds_total{job=~\"mock-aut|fake-openai\"}[1m]))",
+     "legendFormat": "{{job}} {{instance}}"
+    }
+   ]
+  },
+  {
+   "type": "row",
+   "title": "LiveKit server",
+   "id": 27,
+   "collapsed": false,
+   "gridPos": {
+    "h": 1,
+    "w": 24,
+    "x": 0,
+    "y": 61
+   }
+  },
+  {
+   "type": "timeseries",
+   "id": 28,
+   "title": "Rooms and participants",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 0,
+    "y": 62
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum(livekit_room_total)",
+     "legendFormat": "rooms"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "B",
+     "expr": "sum(livekit_participant_total)",
+     "legendFormat": "participants"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 29,
+   "title": "Packet loss",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 8,
+    "y": 62
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "sum by (type) (rate(livekit_packet_loss_total[1m]))",
+     "legendFormat": "{{type}}"
+    }
+   ]
+  },
+  {
+   "type": "timeseries",
+   "id": 30,
+   "title": "Host CPU (node-exporter)",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "loadlab-prom"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 8,
+    "x": 16,
+    "y": 62
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 5
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "loadlab-prom"
+     },
+     "refId": "A",
+     "expr": "1 - avg by (node) (rate(node_cpu_seconds_total{mode=\"idle\"}[1m]))",
+     "legendFormat": "{{node}}"
+    }
+   ]
+  }
+ ]
+}

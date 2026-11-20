@@ -1,0 +1,54 @@
+# The things that stand in for paid providers, on the loadlab host (never on a SUT node: they would steal its CPU).
+#   LOADLAB_DOMAIN=loadlab.example.com docker compose -f deploy/docker-compose.mocks.yml up -d --scale mock-aut=2
+# Corpus: build once with `loadlab corpus build` into ./corpus-data (or set CORPUS_DIR).
+#
+# mock-aut is stateless and one replica handles roughly 150 calls at ~0.65 of a core (measured; see
+# docs/JOURNEY.md). Scale it so each replica stays under ~150 concurrent calls; Caddy spreads new websockets
+# over the replicas and Prometheus scrapes each one through Docker DNS.
+name: loadlab
+
+x-loadlab: &loadlab
+  build: { context: .., dockerfile: Dockerfile }
+  image: netra-voice-loadlab:local
+  restart: unless-stopped
+  volumes:
+    - ${CORPUS_DIR:-../corpus-data}:/corpus:ro
+    - ../out:/app/out
+  networks: [loadlab]
+
+services:
+  mock-aut:
+    <<: *loadlab
+    command: ["aut", "--corpus", "/corpus", "--profiles", "/app/profiles/aut.yaml", "--port", "8765",
+              "--records", "/app/out/aut-calls.jsonl"]
+    environment:
+      PORT: "8765"
+      # Optional: require this Bearer token (set the same token on the AUT in the backend).
+      LOADLAB_AUT_TOKEN: ${LOADLAB_AUT_TOKEN:-}
+
+  fake-openai:
+    <<: *loadlab
+    command: ["providers", "--corpus", "/corpus", "--profiles", "/app/profiles/providers.yaml", "--port", "8766"]
+    environment:
+      PORT: "8766"
+    ports: ["8766:8766"]
+
+  # TLS for the mock AUT: production AUTs are wss://, so the bridge's TLS cost stays in the measurement.
+  # With LOADLAB_DOMAIN pointing at this host, Caddy gets a certificate automatically. Plain ws:// on :8765 too.
+  caddy:
+    image: caddy:2.8.4
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "8765:8765"]
+    environment:
+      LOADLAB_DOMAIN: ${LOADLAB_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [loadlab]
+    depends_on: [mock-aut]
+
+networks:
+  loadlab: { name: loadlab }
+
+volumes:
+  caddy-data:

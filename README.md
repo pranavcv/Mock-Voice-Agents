@@ -1,0 +1,73 @@
+# netra-voice-loadlab
+
+Load-test the Netra voice simulation (netra-voice-agent, netra-bridge, netra-recorder) **without paying for providers**.
+Everything outside those three services is replaced by mocks that speak the real wire protocols, so the services run
+unmodified:
+
+- **`loadlab aut`**: a mock agent under test for the bridge's custom websocket connector. It answers with real recorded
+  speech, takes turns with its own VAD, gets interrupted, calls tools and sends the standard events, and measures our
+  system from the outside (persona response time, uplink audio continuity).
+- **`loadlab providers`**: fake OpenAI-compatible STT, LLM and TTS for nva, with realistic latency and fault
+  injection. The LLM ends calls through nva's `end_call` tool.
+- **`loadlab drive`**: plays the backend (room, Redis, dispatch) and holds N concurrent calls in steps. It collects
+  nva's reports and LiveKit webhooks.
+- **`loadlab verify`**: joins a run with the mock's per-call records and the recordings in S3.
+- **`loadlab bench`**: load-tests the mock AUT itself.
+- **`deploy/`**: compose stacks for the mocks (behind Caddy for `wss://`), Prometheus, Grafana, Netdata and cAdvisor,
+  a livekit-server config and the "Voice load test" dashboard.
+
+Read [docs/JOURNEY.md](docs/JOURNEY.md) for why it is built this way, [docs/GAPS.md](docs/GAPS.md) for what it does
+not cover, and [docs/RUNBOOK.md](docs/RUNBOOK.md) to run a campaign.
+
+## Quickstart (local, against real workers)
+
+The `uv run` commands below are run from this repo; the three workers are started from netra-voice-subsystems.
+
+```bash
+uv sync                      # needs ../netra-voice-subsystems checked out (dev-only contract tests)
+uv run loadlab corpus build --source librispeech --input raw/LibriSpeech --out corpus-data --max-per-role 300
+uv run loadlab aut --corpus corpus-data --port 8765 &
+uv run loadlab providers --corpus corpus-data --port 8766 &
+
+# A local livekit-server (webhook to :8090), Redis and MinIO; then the three workers with LIVEKIT_*, REDIS_URL,
+# COMMON_ENCRYPTION_KEY, NETRA_BACKEND_URL=http://127.0.0.1:8090 and S3_* set (see docs/RUNBOOK.md).
+export LIVEKIT_URL=... LIVEKIT_API_KEY=... LIVEKIT_API_SECRET=... REDIS_URL=... COMMON_ENCRYPTION_KEY=...
+uv run loadlab drive --aut-url "ws://127.0.0.1:8765/ws?profile=realistic" \
+    --provider-url http://127.0.0.1:8766/v1 --steps 2 --hold 120 --max-duration 60 --out out/local
+uv run loadlab verify --out out/local --aut-records out/aut-calls.jsonl --s3-bucket recordings
+```
+
+## Local stack against a local backend
+
+`scripts/local-stack.sh` runs everything a local combat-ai-core backend needs for voice simulations: the LiveKit
+container (`deploy/livekit-local.yaml`, webhooks to `localhost:3002`), the nva, bridge and recorder workers from
+`../netra-voice-subsystems` (dev mode, configured from `../combat-ai-core/.env`), the mock AUT and the fake providers.
+
+```bash
+scripts/local-stack.sh up          # start (about 20 s); prints what to enter in the backend UI
+scripts/local-stack.sh status
+scripts/local-stack.sh logs nva    # or bridge, recorder, aut, providers; no argument follows all
+scripts/local-stack.sh down        # stop workers and mocks; `down --all` also stops LiveKit
+```
+
+The backend's `.env` needs `LIVEKIT_URL=http://localhost:7880`, `LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=secret`
+and `VOICE_SIM_RECORDER_AGENT_NAME=netra-recorder`. Logs, PIDs and mock call records are in `.local-stack/`.
+
+## Development
+
+```bash
+uv run ruff format . && uv run ruff check . && uv run pyright && uv run pytest
+python deploy/grafana/dashboard.py   # regenerate the dashboard JSON after editing panels
+```
+
+- Tests build a small synthetic corpus, so nothing needs to be downloaded.
+- `tests/test_contract.py` imports the bridge from `../netra-voice-subsystems/netra-bridge`. Switch that path
+  dependency to a git rev once the events refactor is merged.
+
+## Corpus licences
+
+The audio is never committed. `corpus-data/ATTRIBUTION.txt` records the source:
+- DailyTalk is CC BY-SA 4.0;
+- LibriSpeech is CC BY 4.0.
+
+Both are used for internal load testing only.

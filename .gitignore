@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+# Corpus audio is built locally or pulled from a bucket, never committed (size + CC-BY-SA licence).
+corpus-data/
+raw/
+out/
+*.jsonl
+.env
+.local-stack/

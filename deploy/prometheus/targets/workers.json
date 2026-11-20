@@ -1,0 +1,5 @@
+[
+  { "targets": ["sut-node-1:9100"], "labels": { "service": "netra-voice-agent" } },
+  { "targets": ["sut-node-1:9102"], "labels": { "service": "netra-bridge" } },
+  { "targets": ["sut-node-1:9103"], "labels": { "service": "netra-recorder" } }
+]

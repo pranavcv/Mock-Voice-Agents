@@ -1,0 +1,1 @@
+[{ "targets": ["sut-node-1:9101"], "labels": { "node": "sut-node-1" } }]

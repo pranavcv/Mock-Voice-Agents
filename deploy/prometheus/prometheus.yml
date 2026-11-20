@@ -1,0 +1,33 @@
+# Scrape every 5 s: load steps are minutes long and per-call costs are read from slopes, so resolution matters.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Mocks: every replica, found through Docker DNS (compose service names on the `loadlab` network).
+  - job_name: mock-aut
+    dns_sd_configs: [{ names: [mock-aut], type: A, port: 8765, refresh_interval: 15s }]
+  - job_name: fake-openai
+    dns_sd_configs: [{ names: [fake-openai], type: A, port: 8766, refresh_interval: 15s }]
+
+  # The three services' livekit-agents workers (PROMETHEUS_PORT, e.g. 9100): lk_agents_* metrics.
+  - job_name: sut-workers
+    file_sd_configs: [{ files: [/etc/prometheus/targets/workers.json] }]
+
+  # Per-container CPU / memory on SUT nodes (cAdvisor) and this host.
+  - job_name: cadvisor
+    file_sd_configs: [{ files: [/etc/prometheus/targets/cadvisor.json] }]
+    static_configs: [{ targets: ["cadvisor:8080"], labels: { node: loadlab } }]
+
+  - job_name: node
+    file_sd_configs: [{ files: [/etc/prometheus/targets/node.json] }]
+
+  # Netdata's own export: every chart it has, including per-process (apps.plugin) groups.
+  - job_name: netdata
+    metrics_path: /api/v1/allmetrics
+    params: { format: [prometheus] }
+    file_sd_configs: [{ files: [/etc/prometheus/targets/netdata.json] }]
+
+  # livekit-server `prometheus_port` (deploy/livekit.yaml).
+  - job_name: livekit
+    file_sd_configs: [{ files: [/etc/prometheus/targets/livekit.json] }]

@@ -1,0 +1,22 @@
+# Websockets to the mock AUT replicas. `dynamic a` re-resolves the compose service name, so `--scale mock-aut=N`
+# is picked up without a restart; least_conn keeps the replicas' call counts even.
+(mock_aut) {
+	reverse_proxy {
+		dynamic a {
+			name mock-aut
+			port 8765
+			refresh 5s
+		}
+		lb_policy least_conn
+		# Never time out a long call.
+		stream_timeout 0
+	}
+}
+
+{$LOADLAB_DOMAIN} {
+	import mock_aut
+}
+
+:8765 {
+	import mock_aut
+}

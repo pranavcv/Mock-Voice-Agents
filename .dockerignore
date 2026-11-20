@@ -1,0 +1,7 @@
+.venv
+.git
+corpus-data
+raw
+out
+tests
+**/__pycache__

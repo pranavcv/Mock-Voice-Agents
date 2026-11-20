@@ -1,0 +1,77 @@
+# What this load test does not cover (yet)
+
+Keep this list current: every shortcut taken to make load testing affordable is here, with what closing it needs.
+
+## Providers: only the OpenAI batch path is exercised
+
+nva builds STT/LLM/TTS from the run's pipeline config (`netra-voice-agent/src/netra_voice_agent/pipeline/providers.py`).
+Every provider parses `baseUrl`, but **only the OpenAI adapters pass it on** (`_openai()`). So the fakes are
+OpenAI-compatible, and the load test measures this client path:
+
+| Stage | Path tested | How production providers differ |
+| ----- | ----------- | ------------------------------- |
+| STT | OpenAI `whisper-1`: batch, one `POST /audio/transcriptions` per VAD segment (`StreamAdapter` + Silero) | Deepgram, Cartesia, ElevenLabs `scribe_v2_realtime` stream audio continuously over a websocket: more network, different CPU, interim transcripts |
+| LLM | OpenAI streaming chat completions | Gemini streams over its own API; similar shape |
+| TTS | OpenAI `gpt-4o-mini-tts`: one request per sentence, SSE with base64 MP3, nva decodes MP3 | Cartesia, ElevenLabs, Deepgram stream PCM over a websocket: no MP3 decode, different chunking |
+
+To close it, Deepgram STT first (most likely in production):
+1. nva: pass `base_url=s.base_url` to the `deepgram`, `cartesia` and `elevenlabs` factories in `providers.py` (one line
+   each, through `_drop_none`; the plugins accept it: `deepgram/stt.py` `base_url`, `cartesia/tts.py` `base_url`, ...).
+   Gemini needs `http_options=types.HttpOptions(base_url=...)`.
+2. loadlab: a protocol-faithful websocket fake per provider (Deepgram `/v1/listen` `Results` messages with
+   `is_final`/`speech_final`; Cartesia/ElevenLabs streaming TTS), reusing `corpus.py` and `vad.py`.
+
+## Agent-under-test connectors: only the custom websocket
+
+- **Vapi**: not tested. Mockable with **no code change**: the bridge reads `VAPI_BASE_URL`. A fake needs
+  `POST /call` returning `{id, transport.websocketCallUrl, monitor.controlUrl}` and a websocket speaking Vapi's message
+  types (`status-update`, `transcript`, `speech-update`, `user-interrupted`, ...); see
+  `netra-bridge/src/bridge/connectors/vapi.py` and `events/vapi.py`. The mock AUT's turn-taking can be reused as is.
+- **LiveKit AUT**: not tested. Each call then adds a second room and a second WebRTC peer inside the bridge, so SFU and
+  bridge load are roughly double per call. Starting point: `netra-bridge/dev/fake_livekit_aut.py` (an echo agent).
+
+## Environment differences from production
+
+- **LiveKit Cloud vs self-hosted.** Tests run against a self-hosted livekit-server (no per-minute bill, no plan limits,
+  observable). Production on LiveKit Cloud also makes nva upload traces and session reports for every call
+  (livekit-agents `record=True` default when `LIVEKIT_URL` is `*.livekit.cloud`): that CPU and network is not measured.
+- **TLS.** Measured only if the mock AUT is reached over `wss://` (Caddy in `deploy/`). A `ws://` run leaves the
+  bridge's TLS cost out.
+- **Real provider behaviour.** Latency spikes, rate limits and outages are approximated by the fake profiles
+  (`slow`, `flaky`). nva uses `max_retries=0`, so one provider error is one lost turn; real error rates are unknown.
+
+## What the mocks cannot judge
+
+- Conversation quality, STT accuracy, TTS naturalness: the replies are random recorded lines.
+- The AUT's own latency or behaviour: the mock is not the customer's agent.
+- The fake STT returns text of the right length, not what was said (the report's transcript comes from the mock AUT's
+  `transcript.final` events, except in the `no-transcripts` profile).
+
+## Known issues found while building this (outside loadlab)
+
+- **nva ends calls as `silence` while the agent is mid-monologue** (batch STT only). The silence watchdog's clock is
+  reset when the agent *starts* speaking and when a transcript arrives (`call/session.py` `_on_user_state_changed`,
+  `_on_user_input_transcribed`), and batch STT only transcribes after the agent stops. An agent utterance longer than
+  `silenceTimeoutMs` (default 15 s) therefore ends the call mid-sentence. Seen in the first local run with a 20+ s
+  LibriSpeech monologue. Fix idea: skip the check while the far end is in `speaking` state, as the watchdog already does
+  for the persona (`runner.persona_speaking`). Streaming STT hides it (interim transcripts reset the clock).
+- **Dispatches silently lost by livekit-server** (3 of 69 local calls, about 4%, on two different livekit-server
+  instances; seen at 3 and at 8 concurrent calls).
+  - **What happens:** `CreateRoom` and all three `CreateDispatch` calls succeed, but no worker ever logs a job request,
+    nobody joins, and the room expires at `emptyTimeout`.
+  - **Where it fails:** livekit-server logs `failed to send job request {"error": "no servers available (received 1
+    responses)"}` for all three agent names within 10 ms, and never retries.
+  - **Not the workers:** in `dev` mode they always report themselves available (`load_threshold=inf`), and dispatches
+    to the same workers a second later succeeded.
+  - **Timing:** both misses were launched within 100 ms of another call finishing. That could be coincidence: most
+    launches in a closed loop happen right after a report.
+  - **Root cause unknown.** Look in livekit-server's agent dispatch (`agent/client.go`) around worker status updates
+    during job teardown.
+  - **Production impact:** the backend dispatches the same way, so a test item can wait for nothing until its own
+    backstop fails it. Mitigation to consider: the backend checks that the three agents joined within ~15 s and
+    re-dispatches or fails fast.
+  - **In loadlab:** reported as `not_served` when webhooks are configured, else as `no_report` with zero join events.
+    Count these at every load step.
+- **nva preloads about 400 MiB of models it does not use** (`LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE` is only off for the
+  bridge and recorder; nva uses `livekit.plugins.silero`, not `livekit.local_inference`). Planned A/B: test 5 in
+  RUNBOOK.md.
