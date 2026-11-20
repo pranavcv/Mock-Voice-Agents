@@ -149,3 +149,114 @@ def test_verify_joins_aut_records_by_session() -> None:
     assert stats["aut_records_matched"] == "1/2"
     assert stats["persona_response_s"]["p50"] == 2.8
     assert stats["uplink_gap_rate"] == 0.001 and stats["calls_persona_never_heard"] == 0
+
+
+# --- single service ---------------------------------------------------------------------------------------------
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def test_single_payload_matches_the_dispatch_contract() -> None:
+    from loadlab.driver.backend import single_payload
+
+    nva = with_overrides(default_nva("http://fake:8766/v1"), max_duration_s=60, max_turns=8)
+    spec = CallSpec(aut_url="ws://aut:8765/ws?profile=realistic", nva=nva, aut_token="tok")
+    body = single_payload(spec, KEY, "lt9", "http://sink/single/callback/lt9", "cbtok")
+
+    # The fields `worker-dispatch.contract.ts` (combat-ai-core 6622ffc2) requires, in its shape.
+    assert body["testRunItemId"] == "lt9"
+    assert body["callSetup"]["platform"] == "websocket"
+    assert body["callSetup"]["url"] == spec.aut_url
+    assert decrypt(body["callSetup"]["encryptedAuthToken"], KEY) == "tok"
+    assert body["callback"] == {"url": "http://sink/single/callback/lt9", "token": "cbtok"}
+    assert body["limits"]["maxDurationSeconds"] == 60 and body["limits"]["maxTurns"] == 8
+    for stage in ("stt", "llm", "tts"):
+        assert body["pipeline"][stage]["provider"] == "openai"
+        assert body["pipeline"][stage]["baseUrl"] == "http://fake:8766/v1"
+        assert decrypt(body["pipeline"][stage]["encryptedApiKey"], KEY)
+    assert body["pipeline"]["tts"]["voice"] == "alloy"
+    # The same scenario and persona the three services get, so both systems run the same call.
+    assert body["scenario"] == nva["scenario"] and body["persona"] == nva["persona"]
+
+
+async def test_dispatch_single_raises_rejected_on_503() -> None:
+    from aiohttp import web
+
+    from loadlab.driver.backend import Rejected, dispatch_single
+
+    async def full(_: web.Request) -> web.Response:
+        return web.json_response({"detail": "5/5 calls in flight"}, status=503, headers={"Retry-After": "30"})
+
+    app = web.Application()
+    app.router.add_post("/simulations", full)
+    spec = CallSpec(aut_url="ws://aut/ws", nva=default_nva("http://fake/v1"))
+    async with TestServer(app) as server, ClientSession() as http:
+        with pytest.raises(Rejected) as err:
+            await dispatch_single(http, str(server.make_url("")), spec, KEY, "lt1", "http://sink")
+    assert err.value.status == 503 and err.value.retry_after == "30"
+
+
+async def test_driver_runs_the_single_service_through_its_callback(tmp_path: Path) -> None:
+    import asyncio
+
+    from aiohttp import web
+
+    from loadlab.driver.run import DriveConfig, Driver
+
+    seen_auth: list[str] = []
+    tasks: set[asyncio.Task[None]] = set()
+
+    async def call(body: dict[str, Any]) -> None:
+        url, token = body["callback"]["url"], body["callback"]["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        async with ClientSession() as http:
+            for _ in range(3):
+                await http.post(f"{url}/audio", data=b"\0" * 640, headers=headers)
+            report = {
+                "status": "completed",
+                "endReason": "max_duration",
+                "endedBy": "worker",
+                "startedAt": "2026-11-21T00:00:00+00:00",
+                "metrics": {"turns": 4, "durationMs": 1000},
+                "platformSessionId": "aut-1",
+                "audio": {"complete": True, "chunksSent": 3, "chunksDropped": 0},
+            }
+            await http.post(url, json=report, headers=headers)
+
+    async def simulations(request: web.Request) -> web.Response:
+        seen_auth.append(request.headers.get("Authorization", ""))
+        task = asyncio.create_task(call(await request.json()))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        return web.json_response({"accepted": True}, status=202)
+
+    app = web.Application()
+    app.router.add_post("/simulations", simulations)
+    sink_port = _free_port()
+    async with TestServer(app) as worker:
+        cfg = DriveConfig(
+            spec=CallSpec(aut_url="ws://aut/ws", nva=default_nva("http://fake/v1")),
+            schedule=[(1, 0.5)],
+            out=tmp_path,
+            launch_rate=50.0,
+            sink_host="127.0.0.1",
+            sink_port=sink_port,
+            system="single",
+            worker_url=str(worker.make_url("")),
+            callback_base=f"http://127.0.0.1:{sink_port}",
+        )
+        summary = await Driver(cfg, None, None, None, "redis://unused", KEY).run()
+
+    assert seen_auth and all(a == f"Bearer {KEY}" for a in seen_auth)
+    overall = summary["overall"]
+    assert overall["calls"] >= 1 and overall["healthy"] == overall["calls"]
+    assert overall["report_auth_failures"] == 0
+    rows = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
+    assert all(r["ended_reason"] == "max_duration" and r["audio_complete"] is True for r in rows)
+    assert all(r["audio_chunks"] == 3 and r["audio_bytes"] == 3 * 640 for r in rows)

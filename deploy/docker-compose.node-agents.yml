@@ -20,7 +20,7 @@ services:
       - ./netdata/apps_groups.conf:/etc/netdata/apps_groups.conf:ro
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    image: ghcr.io/google/cadvisor:v0.53.0
     restart: unless-stopped
     privileged: true
     ports: ["8089:8080"]

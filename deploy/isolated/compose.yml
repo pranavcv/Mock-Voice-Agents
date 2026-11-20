@@ -1,0 +1,190 @@
+# The isolated test environment: both systems under test (SUT) get the same CPUs and the same memory budget, run one
+# at a time, against the same mocks and infrastructure on other CPUs. Driven by scripts/isolated.sh, which sets the
+# variables below (image tags from git commits, secrets from .isolated/env); do not run it by hand without them.
+#
+#   infra (always)   livekit, redis, minio, mock-aut, fake-openai, prometheus, grafana             on INFRA_CPUS
+#   profile multi    nva, bridge, recorder (netra-voice-subsystems)                                 on SUT_CPUS
+#   profile single   single (netra-voice-agent, process per call)                                   on SUT_CPUS
+#
+# Same for both systems: CPU set, total memory (SUT_MEM_TOTAL, split over the three services for multi), warm
+# processes per call slot (WARM_CALLS), log level, drain timeout, the Docker network, the mocks, and the call itself
+# (the driver sends the same scenario, persona, limits and pipeline to both).
+# LiveKit runs on the infra CPUs: it is the three-service system's extra infrastructure, and its CPU and memory are
+# reported as part of that system's cost, not hidden inside the SUT budget.
+# Per-container CPU and memory come from cgroup v2 (`loadlab resources`, run by `isolated.sh drive`), not cAdvisor:
+# no cAdvisor release reads Docker 29's containerd image store.
+name: loadlab-iso
+
+x-infra: &infra
+  restart: unless-stopped
+  cpuset: ${INFRA_CPUS:?}
+  networks: [iso]
+  logging: &logging
+    driver: json-file
+    options: { max-size: 20m, max-file: "3" }
+
+x-sut: &sut
+  restart: "no"
+  cpuset: ${SUT_CPUS:?}
+  networks: [iso]
+  logging: *logging
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  # Workers drain running calls on SIGTERM; in a test, wait briefly and move on.
+  stop_grace_period: 45s
+
+x-loadlab: &loadlab
+  <<: *infra
+  image: netra-voice-loadlab:${LOADLAB_REV:?}
+  build: { context: ../.., dockerfile: Dockerfile }
+  # As the host user, so the mock AUT can write its records into out/iso.
+  user: "${HOST_UID:?}:${HOST_GID:?}"
+  volumes:
+    - ${CORPUS_DIR:?}:/corpus:ro
+    - ${RUN_DIR:?}:/app/out
+
+x-subsystems-env: &subsystems-env
+  LIVEKIT_URL: ws://livekit:7880
+  LIVEKIT_API_KEY: loadlab
+  LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
+  COMMON_ENCRYPTION_KEY: ${COMMON_ENCRYPTION_KEY:?}
+  REDIS_URL: redis://redis:6379/0
+  NUM_IDLE_PROCESSES: ${WARM_CALLS:-2}
+  DRAIN_TIMEOUT_SECONDS: "30"
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
+  # --- infrastructure -------------------------------------------------------------------------------------------
+  livekit:
+    <<: *infra
+    image: livekit/livekit-server:v1.13.11
+    command: ["--config", "/etc/livekit.yaml"]
+    environment:
+      LIVEKIT_KEYS: "loadlab: ${LIVEKIT_API_SECRET:?}"
+    volumes: ["./livekit.yaml:/etc/livekit.yaml:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    # API for the driver on the host. Media stays inside the network (node_ip below is this container's address).
+    ports: ["127.0.0.1:17880:7880"]
+    networks:
+      iso: { ipv4_address: 172.30.0.10 }
+
+  redis:
+    <<: *infra
+    image: redis:7.2.4
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["127.0.0.1:16379:6379"]
+
+  minio:
+    <<: *infra
+    # RELEASE.2025-09-07T16-13-09Z, pinned by digest (MinIO no longer publishes release tags on Docker Hub).
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: loadlab
+      MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD:?}
+    ports: ["127.0.0.1:19000:9000"]
+    volumes: [minio-data:/data]
+
+  mock-aut:
+    <<: *loadlab
+    command: ["aut", "--corpus", "/corpus", "--profiles", "/app/profiles/aut.yaml", "--port", "8765",
+              "--records", "/app/out/aut-calls.jsonl"]
+    environment: { PORT: "8765" }
+
+  fake-openai:
+    <<: *loadlab
+    command: ["providers", "--corpus", "/corpus", "--profiles", "/app/profiles/providers.yaml", "--port", "8766"]
+    environment: { PORT: "8766" }
+
+
+  prometheus:
+    <<: *infra
+    image: prom/prometheus:v2.55.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
+    ports: ["127.0.0.1:19090:9090"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    <<: *infra
+    image: grafana/grafana:11.3.1
+    ports: ["127.0.0.1:13000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+  # --- system under test: three services (netra-voice-subsystems) -----------------------------------------------
+  nva:
+    <<: *sut
+    profiles: [multi]
+    image: loadlab-sut/nva:${SUBSYSTEMS_REV:-none}
+    build: { context: "${SUBSYSTEMS_DIR:-../../../netra-voice-subsystems}/netra-voice-agent" }
+    mem_limit: ${NVA_MEM:-3g}
+    memswap_limit: ${NVA_MEM:-3g}
+    environment:
+      <<: *subsystems-env
+      NETRA_BACKEND_URL: http://host.docker.internal:${SINK_PORT:-8091}
+      PROMETHEUS_PORT: "9100"
+
+  bridge:
+    <<: *sut
+    profiles: [multi]
+    image: loadlab-sut/bridge:${SUBSYSTEMS_REV:-none}
+    build: { context: "${SUBSYSTEMS_DIR:-../../../netra-voice-subsystems}/netra-bridge" }
+    mem_limit: ${BRIDGE_MEM:-1536m}
+    memswap_limit: ${BRIDGE_MEM:-1536m}
+    environment:
+      <<: *subsystems-env
+      BRIDGE_REQUIRED_PEERS: netra-voice-agent,netra-recorder
+      LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE: "0"
+      PROMETHEUS_PORT: "9102"
+
+  recorder:
+    <<: *sut
+    profiles: [multi]
+    image: loadlab-sut/recorder:${SUBSYSTEMS_REV:-none}
+    build: { context: "${SUBSYSTEMS_DIR:-../../../netra-voice-subsystems}/netra-recorder" }
+    mem_limit: ${RECORDER_MEM:-1536m}
+    memswap_limit: ${RECORDER_MEM:-1536m}
+    environment:
+      <<: *subsystems-env
+      LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE: "0"
+      PROMETHEUS_PORT: "9103"
+      S3_BUCKET: recordings
+      S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: loadlab
+      AWS_SECRET_ACCESS_KEY: ${MINIO_PASSWORD:?}
+      AWS_DEFAULT_REGION: us-east-1
+
+  # --- system under test: single service (netra-voice-agent, process per call) ----------------------------------
+  single:
+    <<: *sut
+    profiles: [single]
+    image: loadlab-sut/single:${SINGLE_REV:-none}
+    build: { context: "${SINGLE_DIR:-../../../netra-voice-agent}" }
+    mem_limit: ${SUT_MEM_TOTAL:-6g}
+    memswap_limit: ${SUT_MEM_TOTAL:-6g}
+    environment:
+      PORT: "8080"
+      COMMON_ENCRYPTION_KEY: ${COMMON_ENCRYPTION_KEY:?}
+      # Capacity is what the test measures: the per-replica cap must not be what stops it.
+      MAX_CONCURRENT_SESSIONS: "100"
+      IDLE_CALL_PROCESSES: ${WARM_CALLS:-2}
+      DRAIN_TIMEOUT_SECONDS: "30"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports: ["127.0.0.1:18080:8080"]
+
+networks:
+  iso:
+    name: loadlab-iso
+    ipam:
+      config: [{ subnet: 172.30.0.0/24 }]
+
+volumes:
+  minio-data:
+  prometheus-data:
+  grafana-data:

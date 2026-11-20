@@ -12,3 +12,4 @@ out/
 *.jsonl
 .env
 .local-stack/
+.isolated/

@@ -1,0 +1,21 @@
+# Prometheus for the isolated test environment. Every target is a compose service on the `loadlab-iso` network.
+# 2 s scrapes: runs are short and per-call cost is read from slopes. Targets of the system not running stay down.
+global:
+  scrape_interval: 2s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: mock-aut
+    static_configs: [{ targets: ["mock-aut:8765"] }]
+  - job_name: fake-openai
+    static_configs: [{ targets: ["fake-openai:8766"] }]
+
+  - job_name: livekit
+    static_configs: [{ targets: ["livekit:6789"] }]
+
+  # Three services: livekit-agents worker metrics (jobs, load, process start).
+  - job_name: sut-workers
+    static_configs:
+      - { targets: ["nva:9100"], labels: { service: netra-voice-agent } }
+      - { targets: ["bridge:9102"], labels: { service: netra-bridge } }
+      - { targets: ["recorder:9103"], labels: { service: netra-recorder } }

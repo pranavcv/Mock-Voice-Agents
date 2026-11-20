@@ -74,12 +74,16 @@ def cmd_drive(a: argparse.Namespace) -> None:
         sink_port=a.sink_port,
         grafana_url=a.grafana_url,
         label=a.label,
+        system=a.system,
+        worker_url=a.worker_url,
+        callback_base=a.callback_base or f"http://host.docker.internal:{a.sink_port}",
     )
+    multi = a.system == "multi"
     driver = Driver(
         cfg,
-        _env("LIVEKIT_URL"),
-        _env("LIVEKIT_API_KEY"),
-        _env("LIVEKIT_API_SECRET"),
+        _env("LIVEKIT_URL") if multi else None,
+        _env("LIVEKIT_API_KEY") if multi else os.environ.get("LIVEKIT_API_KEY"),
+        _env("LIVEKIT_API_SECRET") if multi else os.environ.get("LIVEKIT_API_SECRET"),
         os.environ.get("REDIS_URL", "redis://localhost:6379"),
         _env("COMMON_ENCRYPTION_KEY"),
     )
@@ -130,6 +134,19 @@ def cmd_bench(a: argparse.Namespace) -> None:
     print(json.dumps(result.__dict__, indent=2))
 
 
+def cmd_resources(a: argparse.Namespace) -> None:
+    from loadlab import resources
+
+    if a.action == "sample":
+        if a.file is None:
+            raise SystemExit("sample needs --file")
+        resources.sample(a.project, a.file, a.interval)
+    else:
+        if a.out is None:
+            raise SystemExit("summarize needs --out")
+        print(json.dumps(resources.summarize(a.out, a.sut.split(",")), indent=2))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="loadlab", description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -163,7 +180,30 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--seed", type=int, default=1)
     s.set_defaults(func=cmd_corpus)
 
+    s = sub.add_parser("resources", help="per-container CPU / memory from cgroup v2 (sample, summarize)")
+    s.add_argument("action", choices=["sample", "summarize"])
+    s.add_argument("--project", default="loadlab-iso", help="docker compose project to sample")
+    s.add_argument("--file", type=Path, help="sample: JSONL to append to")
+    s.add_argument("--interval", type=float, default=2.0)
+    s.add_argument("--out", type=Path, help="summarize: a run directory with calls.jsonl and resources.jsonl")
+    s.add_argument(
+        "--sut", default="nva,bridge,recorder,single", help="services counted as the system under test"
+    )
+    s.set_defaults(func=cmd_resources)
+
     s = sub.add_parser("drive", help="play the backend: start calls in steps of concurrency")
+    s.add_argument(
+        "--system",
+        choices=["multi", "single"],
+        default="multi",
+        help="multi: three services over LiveKit (needs LIVEKIT_*, REDIS_URL); single: POST /simulations",
+    )
+    s.add_argument("--worker-url", help="single service base URL, e.g. http://127.0.0.1:18080")
+    s.add_argument(
+        "--callback-base",
+        help="single service: how the worker reaches this driver's sink "
+        "(default http://host.docker.internal:<sink-port>)",
+    )
     s.add_argument("--aut-url", required=True, help="mock AUT websocket URL, query string included")
     s.add_argument(
         "--provider-url", default="http://127.0.0.1:8766/v1", help="fake providers base URL for nva"

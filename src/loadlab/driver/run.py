@@ -7,6 +7,10 @@ Closed loop: within a step, a new call starts whenever one finishes, so concurre
 calls are spaced by `--launch-rate` to avoid a thundering herd). `--spike N --spike-window 30` instead goes 0 -> N
 inside the window: cold starts and `NUM_IDLE_PROCESSES` sizing.
 
+`--system single` drives the single service instead: one `POST /simulations` per call to `--worker-url`, the report
+and the audio stream back to the sink (`--callback-base` is how the worker reaches it). A 503 (at capacity) is recorded
+as `rejected`, never retried in place.
+
 A call is finished when nva's report reaches the sink; when its room is gone and no agent ever joined (`not_served`:
 LiveKit never handed the dispatch to a worker; needs the webhook); when its room is gone and no report arrived within a
 grace period (`no_report`); or at a hard timeout (the room is then deleted). One `list_rooms` call per poll covers every active room.
@@ -33,7 +37,15 @@ import redis.asyncio
 from aiohttp import web
 from livekit import api
 
-from loadlab.driver.backend import ROOM_PREFIX, CallSpec, Dispatched, dispatch_call, new_run_id
+from loadlab.driver.backend import (
+    ROOM_PREFIX,
+    CallSpec,
+    Dispatched,
+    Rejected,
+    dispatch_call,
+    dispatch_single,
+    new_run_id,
+)
 from loadlab.driver.sink import Sink, build_app
 from loadlab.driver.summary import summarize
 
@@ -49,7 +61,7 @@ class CallRow:
     step: int
     target: int
     launched_at: float
-    outcome: str = "running"  # report | no_report | not_served | timeout | dispatch_error
+    outcome: str = "running"  # report | no_report | not_served | timeout | dispatch_error | rejected
     finished_at: float | None = None
     report_at: float | None = None
     room_gone_at: float | None = None
@@ -66,6 +78,11 @@ class CallRow:
     joined_s: dict[str, float] = field(default_factory=dict)  # identity -> seconds after launch
     bridge_end_cause: str | None = None
     bridge_error: str | None = None
+    # Single service only: its audio stream to the sink, and what its report says about it.
+    audio_chunks: int | None = None
+    audio_bytes: int | None = None
+    audio_complete: bool | None = None
+    audio_chunks_dropped: int | None = None
     error: str | None = None
 
 
@@ -81,12 +98,27 @@ class DriveConfig:
     sink_port: int = 8090
     grafana_url: str | None = None
     label: str = "loadlab"
+    system: str = "multi"  # multi (three services over LiveKit) | single (POST /simulations)
+    worker_url: str | None = None
+    callback_base: str = "http://host.docker.internal:8090"
 
 
 class Driver:
     def __init__(
-        self, cfg: DriveConfig, lk_url: str, lk_key: str, lk_secret: str, redis_url: str, enc_key: str
+        self,
+        cfg: DriveConfig,
+        lk_url: str | None,
+        lk_key: str | None,
+        lk_secret: str | None,
+        redis_url: str,
+        enc_key: str,
     ):
+        if cfg.system == "multi" and not (lk_url and lk_key and lk_secret):
+            raise ValueError(
+                "the three-service system needs LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET"
+            )
+        if cfg.system == "single" and not cfg.worker_url:
+            raise ValueError("the single service needs --worker-url")
         self.cfg = cfg
         self._lk_url, self._lk_key, self._lk_secret = lk_url, lk_key, lk_secret
         self._redis_url = redis_url
@@ -98,6 +130,7 @@ class Driver:
         self._step = 0
         self._target = 0
         self._webhooks_seen = False  # without webhooks, "nobody joined" cannot be told from "not observed"
+        self._sink: Sink | None = None
 
     # --- sink callbacks -----------------------------------------------------------------------------------------
 
@@ -108,7 +141,8 @@ class Driver:
         row.report_at = time.time()
         row.auth_ok = auth_ok
         row.status = body.get("status")
-        row.ended_reason = body.get("endedReason")
+        # nva writes `endedReason`; the single service `endReason`, from the same vocabulary.
+        row.ended_reason = body.get("endedReason") or body.get("endReason")
         row.ended_by = body.get("endedBy")
         metrics = body.get("metrics") or {}
         row.turns = metrics.get("turns")
@@ -119,6 +153,10 @@ class Driver:
         artifact = body.get("artifact") or {}
         messages = artifact.get("messages")
         row.transcript_messages = len(messages) if isinstance(messages, list) else None
+        audio = body.get("audio")
+        if isinstance(audio, dict):
+            row.audio_complete = audio.get("complete")
+            row.audio_chunks_dropped = audio.get("chunksDropped")
         self._finish(run_id, "report")
 
     def on_webhook(self, entry: dict[str, Any]) -> None:
@@ -147,6 +185,7 @@ class Driver:
         row.outcome = outcome
         row.error = error
         row.finished_at = time.time()
+        self._take_audio(row)
         done = self._active.pop(run_id, None)
         if done is not None:
             done.set()
@@ -154,17 +193,50 @@ class Driver:
             self._calls_file.write(json.dumps(asdict(row), separators=(",", ":")) + "\n")
             self._calls_file.flush()
 
-    async def _launch(self, lk: api.LiveKitAPI, rds: redis.asyncio.Redis) -> None:
+    def _take_audio(self, row: CallRow) -> None:
+        counts = self._sink.audio.get(row.run_id) if self._sink is not None else None
+        if counts is not None:
+            row.audio_chunks, row.audio_bytes = counts[0], counts[1]
+
+    async def _launch(
+        self, lk: api.LiveKitAPI | None, rds: redis.asyncio.Redis | None, http: aiohttp.ClientSession
+    ) -> None:
         run_id = new_run_id()
         row = CallRow(run_id=run_id, step=self._step, target=self._target, launched_at=time.time())
         self.rows[run_id] = row
         self._active[run_id] = asyncio.Event()
         try:
-            dispatched: Dispatched = await dispatch_call(lk, rds, self.cfg.spec, self._enc_key, run_id)
+            if self.cfg.system == "single":
+                assert self.cfg.worker_url is not None
+                # The token is known before the POST returns: the worker can report a fast failure first.
+                dispatched: Dispatched = await dispatch_single(
+                    http,
+                    self.cfg.worker_url,
+                    self.cfg.spec,
+                    self._enc_key,
+                    run_id,
+                    self.cfg.callback_base,
+                    on_token=lambda token: self._tokens.__setitem__(run_id, token),
+                )
+            else:
+                assert lk is not None and rds is not None
+                dispatched = await dispatch_call(lk, rds, self.cfg.spec, self._enc_key, run_id)
             self._tokens[run_id] = dispatched.callback_token
+        except Rejected as exc:
+            log.warning("dispatch rejected for %s: %s (Retry-After %s)", run_id, exc, exc.retry_after)
+            self._finish(run_id, "rejected", str(exc))
         except Exception as exc:  # noqa: BLE001 - a failed dispatch is a result to record, not a crash
             log.warning("dispatch failed for %s: %s", run_id, type(exc).__name__)
             self._finish(run_id, "dispatch_error", type(exc).__name__)
+
+    async def _poll_timeouts(self) -> None:
+        """Single service: no room to watch, so a call without a report ends at the hard timeout."""
+        while True:
+            await asyncio.sleep(POLL_S)
+            now = time.time()
+            for run_id in list(self._active):
+                if now - self.rows[run_id].launched_at > self.cfg.call_timeout_s:
+                    self._finish(run_id, "timeout")
 
     async def _poll_rooms(self, lk: api.LiveKitAPI) -> None:
         while True:
@@ -217,17 +289,26 @@ class Driver:
             on_report=self.on_report,
             on_webhook=self.on_webhook,
         )
+        self._sink = sink
         runner = web.AppRunner(build_app(sink), access_log=None)
         await runner.setup()
         await web.TCPSite(runner, cfg.sink_host, cfg.sink_port).start()
-        rds = redis.asyncio.from_url(self._redis_url)
+        multi = cfg.system == "multi"
+        rds = redis.asyncio.from_url(self._redis_url) if multi else None
         started = time.time()
         try:
-            async with (
-                api.LiveKitAPI(self._lk_url, self._lk_key, self._lk_secret) as lk,
-                aiohttp.ClientSession() as http,
-            ):
-                poller = asyncio.create_task(self._poll_rooms(lk))
+            async with contextlib.AsyncExitStack() as stack:
+                http = await stack.enter_async_context(aiohttp.ClientSession())
+                lk = (
+                    await stack.enter_async_context(
+                        api.LiveKitAPI(self._lk_url, self._lk_key, self._lk_secret)
+                    )
+                    if multi
+                    else None
+                )
+                poller = asyncio.create_task(
+                    self._poll_rooms(lk) if lk is not None else self._poll_timeouts()
+                )
                 try:
                     for i, (target, hold_s) in enumerate(cfg.schedule, start=1):
                         self._step, self._target = i, target
@@ -236,7 +317,7 @@ class Driver:
                         end = time.monotonic() + hold_s
                         while time.monotonic() < end:
                             if len(self._active) < target:
-                                await self._launch(lk, rds)
+                                await self._launch(lk, rds, http)
                                 await asyncio.sleep(1.0 / cfg.launch_rate)
                             else:
                                 await asyncio.sleep(0.25)
@@ -247,11 +328,14 @@ class Driver:
                 finally:
                     poller.cancel()
         finally:
-            await rds.aclose()
+            if rds is not None:
+                await rds.aclose()
             await runner.cleanup()
             sink.close()
             self._calls_file.close()
         rows = list(self.rows.values())
+        for row in rows:  # audio chunks can land after the report
+            self._take_audio(row)
         self._write_csv(rows)
         summary = summarize([asdict(r) for r in rows], started=started, ended=time.time())
         (cfg.out / "summary.json").write_text(json.dumps(summary, indent=2))

@@ -2,6 +2,8 @@
 
 - `POST /voice-simulation/callback/end-of-call`: nva's end-of-call report (point nva's `NETRA_BACKEND_URL` here for
   driver runs). The Bearer token is checked against the run's `callbackToken`, as the backend would.
+- `POST /single/callback/{run}`: the single service's end-of-call report (its `callback.url`; the run is in the path,
+  not the body). `POST /single/callback/{run}/audio`: its streamed call audio, counted and discarded.
 - `POST /livekit/webhook`: LiveKit webhooks (add this URL next to the backend's in livekit-server's `webhook.urls`).
   Verified with the LiveKit key/secret. Gives join times per identity and the bridge's final attributes
   (`bridge.end_cause`, ...) from `participant_left`.
@@ -27,6 +29,8 @@ log = logging.getLogger("loadlab.sink")
 
 REPORT_PATH = "/voice-simulation/callback/end-of-call"
 WEBHOOK_PATH = "/livekit/webhook"
+SINGLE_REPORT_PATH = "/single/callback/{run_id}"
+SINGLE_AUDIO_PATH = "/single/callback/{run_id}/audio"
 
 ReportCallback = Callable[[str, dict[str, Any], bool], None]
 WebhookCallback = Callable[[dict[str, Any]], None]
@@ -54,6 +58,8 @@ class Sink:
         self._on_webhook = on_webhook
         self.reports = 0
         self.webhooks = 0
+        #: run id -> [chunks, bytes, chunks with a bad token] of the single service's audio stream.
+        self.audio: dict[str, list[int]] = {}
 
     def close(self) -> None:
         self._reports.close()
@@ -62,6 +68,11 @@ class Sink:
     def _write(self, f: IO[str], entry: dict[str, Any]) -> None:
         f.write(json.dumps(entry, separators=(",", ":"), default=str) + "\n")
         f.flush()
+
+    def _auth_ok(self, request: web.Request, run_id: str) -> bool:
+        header = request.headers.get("Authorization", "")
+        expected = self.tokens.get(run_id)
+        return expected is not None and hmac.compare_digest(header.encode(), f"Bearer {expected}".encode())
 
     async def report(self, request: web.Request) -> web.Response:
         try:
@@ -72,9 +83,31 @@ class Sink:
         run_id = str(call.get("id")) if isinstance(call, dict) and call.get("id") else ""
         if not run_id:
             return web.json_response({"error": "call.id is missing"}, status=400)
-        header = request.headers.get("Authorization", "")
-        expected = self.tokens.get(run_id)
-        auth_ok = expected is not None and hmac.compare_digest(header.encode(), f"Bearer {expected}".encode())
+        return self._accept_report(run_id, body, self._auth_ok(request, run_id))
+
+    async def single_report(self, request: web.Request) -> web.Response:
+        run_id = request.match_info["run_id"]
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"error": "body is not JSON"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "body is not an object"}, status=400)
+        return self._accept_report(run_id, body, self._auth_ok(request, run_id))
+
+    async def single_audio(self, request: web.Request) -> web.Response:
+        run_id = request.match_info["run_id"]
+        size = 0
+        async for chunk in request.content.iter_any():
+            size += len(chunk)
+        counts = self.audio.setdefault(run_id, [0, 0, 0])
+        counts[0] += 1
+        counts[1] += size
+        if not self._auth_ok(request, run_id):
+            counts[2] += 1
+        return web.json_response({"ok": True})
+
+    def _accept_report(self, run_id: str, body: dict[str, Any], auth_ok: bool) -> web.Response:
         self._write(
             self._reports, {"receivedAt": time.time(), "runId": run_id, "authOk": auth_ok, "body": body}
         )
@@ -108,6 +141,8 @@ def build_app(sink: Sink) -> web.Application:
     app[SINK] = sink
     app.router.add_post(REPORT_PATH, sink.report)
     app.router.add_post(WEBHOOK_PATH, sink.webhook)
+    app.router.add_post(SINGLE_REPORT_PATH, sink.single_report)
+    app.router.add_post(SINGLE_AUDIO_PATH, sink.single_audio)
 
     async def health(_: web.Request) -> web.Response:
         return web.json_response({"ok": True, "reports": sink.reports, "webhooks": sink.webhooks})
