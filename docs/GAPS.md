@@ -75,3 +75,7 @@ To close it, Deepgram STT first (most likely in production):
 - **nva preloads about 400 MiB of models it does not use** (`LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE` is only off for the
   bridge and recorder; nva uses `livekit.plugins.silero`, not `livekit.local_inference`). Planned A/B: test 5 in
   RUNBOOK.md.
+- **cAdvisor cannot see containers on Docker 29 with the containerd image store** (versions 0.49.1 to 0.53.0: "failed
+  to identify the read-write layer ID"). The isolated env reads cgroup v2 itself (`loadlab resources`). The staging
+  compose files still use cAdvisor (now 0.53.0): check `docker info` on those hosts (`driver-type
+  io.containerd.snapshotter.v1` means it will not work) and use `loadlab resources sample` there if so.

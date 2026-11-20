@@ -47,12 +47,14 @@ Committed on `main` (local only, no remote yet).
 | Behaviour profiles | `profiles/aut.yaml` | Chosen per agent with `?profile=` on the websocket URL: `default`, `realistic`, `minimal`, `no-transcripts`, `firehose`, `telephony`, `hd`, `talkative`, `slow`, `chaos`. Query overrides: `sr`, `turns`, `events`, `silence`, `tool_p`, `think_ms`, `endpoint_ms`, `frame_ms`, `seed`. |
 | Fake providers | `loadlab providers` (:18866) | OpenAI-compatible: `/v1/chat/completions` (streaming; emits nva's `end_call` tool by a hazard rule), `/v1/responses` (the backend's LangChain client uses it, including the provider-key check), `/v1/audio/speech` (MP3/PCM/WAV, SSE or raw), `/v1/audio/transcriptions`. Realistic latency and fault injection. The `model` name picks a profile (`profiles/providers.yaml`: `loadlab-fast`, `-slow`, `-flaky`, `-short`). Unknown routes are logged as `no fake for ...`. |
 | Corpus | `loadlab corpus build` → `corpus-data/` (git-ignored) | Pre-rendered clips: PCM at 8/16/24/48 kHz plus 24 kHz MP3. The local one is built from Mini LibriSpeech (300 clips per role, 818 MB). DailyTalk (real dialogue) is preferred for the real campaign but needs a manual Google Drive download. |
-| Load driver | `loadlab drive` | Plays the backend (room, Redis, dispatch). Closed-loop concurrency steps or a spike. Built-in report and LiveKit-webhook sink. Writes `calls.jsonl`, `calls.csv` and `summary.json`. |
+| Load driver | `loadlab drive` | Plays the backend for either system: `--system multi` (room, Redis, three dispatches) or `--system single` (`POST /simulations`, report and audio stream back to the sink, 503 recorded as `rejected`). Closed-loop concurrency steps or a spike. Writes `calls.jsonl`, `calls.csv` and `summary.json`. |
+| Resources | `loadlab resources sample / summarize` | Per-container CPU, memory (working set), processes and CPU pressure from cgroup v2, per number of calls in flight, with the marginal cost per call. Replaces cAdvisor, which cannot read Docker 29's containerd image store. |
+| Isolated env | `scripts/isolated.sh build / up multi\|single / drive / status / down` | Section 7, Phase C. |
 | Verifier | `loadlab verify` | Joins a run with the mock's records and S3 recordings: response times, gaps, recordings present, size check, both channels audible. |
 | Mock self-test | `loadlab bench` | N fake bridges against the mock AUT, to check the mock is not the bottleneck. |
 | Local stack | `scripts/local-stack.sh up/down/status/logs` | Runs everything a local backend needs (see section 3). |
 | Deploy files | `deploy/` | Compose for mocks behind Caddy, observability (Prometheus, Grafana, Netdata, cAdvisor), node agents; `livekit-local.yaml`; the Grafana dashboard (`deploy/grafana/dashboard.py` generates it); Netdata process groups. |
-| Tests | `uv run pytest` | 63 tests, including contract tests that validate every mock event against the bridge's own models (the bridge is a path dev-dependency on `../netra-voice-subsystems/netra-bridge`). |
+| Tests | `uv run pytest` | 67 tests, including contract tests that validate every mock event against the bridge's own models (the bridge is a path dev-dependency on `../netra-voice-subsystems/netra-bridge`). |
 
 Checks: `uv run ruff format . && uv run ruff check . && uv run pyright && uv run pytest`.
 
@@ -109,7 +111,7 @@ websocket agents: `create_remote_agent` is for text agents and refuses `127.0.0.
 | Repo | Branch | Contents | Purpose |
 | --- | --- | --- | --- |
 | netra-voice-subsystems | `loadlab` (**checked out**) | `develop` `7faf2ac` (latest as of the 2026-11-21 fetch) + `68ecbbe` standard AUT event vocabulary + `0fdc288` `PROMETHEUS_PORT` (cherry-picked from `feat/prometheus-port`; CHANGELOG conflict kept both entries). `make check` passes | The three-service system under test |
-| netra-voice-agent | `loadlab` (**checked out**) | Same as `feat/livecall` `609be1f`: process per call, forkserver, listen rooms. Without `dev`'s Smallest AI, custom tone and Murf (not needed for the test; merging conflicts) | The single service under test |
+| netra-voice-agent | `loadlab` (**checked out**) | `feat/livecall` `609be1f` + `27bf05c` standard websocket vocabulary. `feat/livecall`: process per call, forkserver, listen rooms. Without `dev`'s Smallest AI, custom tone and Murf (not needed for the test; merging conflicts) | The single service under test |
 | combat-ai-core | `loadlab-multi-service` | `develop` `08bcfc94`. `origin/develop` has 5 newer commits, one in `voice-simulation` (list pagination) | Backend for the subsystems runs |
 | combat-ai-core | `loadlab-single-service` | `6622ffc2` (parent of `677ee660`, which removed the worker path). Older schema: **needs its own database** | Backend that dispatches to the single service (chosen over `feat/livecall` below) |
 | combat-ai-core | `feat/livecall` | `e01b48ff`: live listen on top of a feature branch with 18 unrelated commits | Not used for the test; switch to it only to listen to single-service calls live |
@@ -207,13 +209,25 @@ These are relative numbers for sanity, not for sizing (one 12-core laptop shared
 3. **Same tests, same mocks, same scenarios.**
 
 ### Phase C: compare and write the report
-**Isolated Docker environment, the same for both systems, run one after the other:**
-- one compose project per system;
-- the system under test pinned to fixed cores (e.g. 0-5) with a memory limit;
-- mocks, LiveKit, Redis, MinIO and monitoring on the other cores;
-- LiveKit's CPU counted as part of the subsystems' cost.
+**Isolated Docker environment, built** (`deploy/isolated/compose.yml`, `scripts/isolated.sh`; smoke-tested on both
+systems on 2026-11-21):
+- one compose project (`loadlab-iso`) on its own network (`172.30.0.0/24`); each system is a profile and only one
+  runs at a time (`up` stops the other, and the local stack);
+- the system under test on whole cores 0-2 (`SUT_CPUS=0-2,6-8`), memory `SUT_MEM_TOTAL` (6 GiB: all of it for the
+  single service; 50/25/25 over nva, bridge and recorder);
+- LiveKit, Redis, MinIO, the mocks, Prometheus, Grafana and the driver on cores 3-5. LiveKit's cost is reported with
+  the three services' cost, not inside their budget;
+- same for both: warm processes per call slot (`WARM_CALLS=2`: `NUM_IDLE_PROCESSES` / `IDLE_CALL_PROCESSES`), drain
+  30 s, log level, the call the driver sends (scenario, persona, limits, pipeline);
+- images tagged with each repo's commit (`build` refuses uncommitted code); each run writes `manifest.json` (images,
+  CPU sets, limits, arguments) next to `calls.jsonl`, `summary.json`, `verify.json`, `resources.json` and the mock's
+  records, under `out/iso/<label>-<time>/`;
+- host ports: LiveKit 17880, Redis 16379, MinIO 19000, single service 18080, Prometheus 19090, Grafana 13000, sink
+  8091. Secrets in `.isolated/env` (generated, git-ignored).
 
-Same corpus, mocks, scenarios and call length for both.
+Limits: other processes on the laptop (IDE, browser, backend) are not pinned and can land on the SUT cores; close what
+you can before a measured run. The single service's recording goes to the driver's sink as raw PCM (counted, not
+stored), the three services' to MinIO as MP3.
 
 ---
 
@@ -248,11 +262,19 @@ Re-checked on 2026-11-21 against what we test: netra-voice-agent `feat/livecall`
 "A" is the single service, "B" the subsystems (`loadlab`). Paths are at `609be1f`. Code was read, not run; line
 numbers are approximate.
 
-**Verdict:** the mock AUT connects to A, but A speaks the old event vocabulary and runs an older SDK. A fair run is not
-possible yet. Livecall changes none of the protocol gaps, and adds test-design items (process cap, forkserver, loop
-monitor).
+**Verdict (updated 2026-11-21):** A now speaks B's event vocabulary (`27bf05c` on A's `loadlab`) and runs end to end
+in the isolated environment. Still open: SDK pinning (item 4) and the SHOULD items, which decide how fair the
+comparison is.
 
-### MUST (to make the test possible and fair), all still open
+### MUST (to make the test possible and fair)
+
+Items 1-3 are **done** in `27bf05c` ("speak the bridge's standard websocket vocabulary"): `call.started` reads
+`platformSessionId` and `sampleRate`, `call.session` names the call late, and the uploader opens on either; the
+`speech.*` and `transcript.final` events with role `bot` count as the AUT's activity; `tool.*` are kept on the
+transport (no report field for them yet); any `call.ended` reads as the AUT ending the call, as in B, except
+`user_ended` (our own hangup), and `rawReason` becomes the disconnect reason. Item 5 is covered by the driver
+(`--system single`) and the isolated env (`MAX_CONCURRENT_SESSIONS=100`). As written before the change:
+
 1. **`call.started`** (`src/protocols/custom.py:58-102`):
    - read the top-level `platformSessionId` and `sampleRate`, and handle `call.session`. A reads `callId` and
      `config.audioFormat.sampleRate`;
@@ -264,9 +286,9 @@ monitor).
    - `tool.*` and `speech.interrupted` are ignored.
 3. **`call.ended`** (`custom.py:125-153`): map B's reasons and read `rawReason`. Today `user_ended` (our own hangup)
    counts as the AUT hanging up.
-4. **SDK and Python:**
-   - `livekit-agents` is unpinned (`requirements.txt`); the image is `python:3.12-slim`; the local `.venv` has 1.6.10.
-     B is 1.8.11 on 3.13;
+4. **SDK and Python (still open):**
+   - `livekit-agents` is unpinned (`requirements.txt`), so the image gets whatever is newest at build time: the
+     2026-11-21 build resolved **1.8.13 on Python 3.12**. B is 1.8.11 on 3.13. Pin A to B's versions;
    - after the upgrade, re-record the forkserver's preload list (`tools/record_preload.py`;
      `src/runtime/preload_modules.txt`, about 3,300 modules). A failed preload import is skipped silently, and a call
      then pays the import on its own loop (about 2 s).
@@ -277,6 +299,11 @@ monitor).
    - requests are authorised with `Bearer COMMON_ENCRYPTION_KEY`.
 
 ### SHOULD (parity of behaviour and work per call), all still open
+- **Gaps on A's outgoing line (seen in the first isolated run):** A writes silence only after its line has been quiet
+  for 300 ms (`QUIET_AFTER_SECONDS`, `src/transport/base.py:49`), so every shorter pause in the persona's audio
+  (between TTS chunks, sentences, turns) is a hole of up to 300 ms with no frames. B sends continuous 20 ms frames.
+  Whether an AUT hears it depends on its jitter buffer: check with the saved received audio (Phase A, item 2) before
+  calling it the stutter.
 - **Max-duration clock** starts after `session.start`, not at audibility (`src/core/session.py:283-288`).
 - **AUT-never-audible timeout** counts from runner start and is fixed at 90 s (`src/core/helpers.py:43`,
   `watchdog.py:37-44`).
