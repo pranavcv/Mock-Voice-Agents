@@ -68,7 +68,7 @@ fork server (`feat/livecall`). The agent's websocket connects straight to that p
 | Line audio | Continuous 20 ms frames | Silence only after 300 ms of quiet (gaps up to ~300 ms) |
 | Recording | Recorder service: stereo MP3 to S3 during the call | Raw 16 kHz legs to the backend, which assembles the MP3 |
 | End-of-call report | nva format (transcript, messages, tool calls) | Same format since `6d285bf` |
-| Conversation trace in the UI | Yes | Yes with the updated old backend (`5da92454`); evaluation step still pending (section 5) |
+| Conversation trace in the UI | Yes | Yes with the updated old backend (`5da92454`) |
 | Back-pressure | None: the backend starts every call of a run at once | 503 at `MAX_CONCURRENT_SESSIONS`, with Retry-After |
 | Crash isolation | Per process, per service | Per call process |
 | Duplicate dispatch protection | No | Yes |
@@ -155,8 +155,7 @@ after 40 calls; the three services' finished about 2 minutes after the last of 2
 - 4/4 completed; reports accepted in nva format (`traceSource: nva`), turns and cost shown in the UI.
 - Conversation traces in ClickHouse: one per call, 39-67 spans (user and agent turns, LLM, TTS, tool calls).
 - Audio stored under the item id and assembled into the session MP3.
-- **Open:** the evaluation step stays "Pending" and the item gets no `trace_id`: the backend finds "no turns" for
-  the item (section 5).
+- Turns and `trace_id` are built after the 10-minute voice fallback, as for the three services (section 5).
 
 ### 3.5 Stutter: dropouts in the audio the agent hears (driver, one wave of N calls, no background noise)
 
@@ -232,10 +231,10 @@ Details and fixes for 5-8 and 10: [GAPS.md](GAPS.md).
 
 ## 5. Open items
 
-- **Single service in the UI: evaluation stays "Pending"** on the old backend. The report, trace and audio arrive,
-  but the backend's per-turn records are not built ("No turns found"), so voice pre-processing never runs and
-  `trace_id` is not set. In `develop` this comes from nva's trace; that part (and develop's recording job and
-  agent-trace deadline) was not ported to `loadlab-single-service`.
+- **Post-call parity: both systems end in the same state** (corrected 2026-11-21; the earlier "evaluation stays
+  Pending" was the 10-minute voice fallback). Turn text was empty for both because the backend did not recognise
+  nva-built spans; fixed locally in both backend branches (GAPS.md). Per-turn audio clips are not built for either
+  (not needed).
 - **The current backend cannot dispatch the single service.** If it is chosen, `develop` needs a dispatch path for
   it again (or the single service accepts LiveKit dispatch like nva). The report side already matches nva.
 - **Single service, other agent types**: Vapi and LiveKit agents use older event handling than the bridge; a

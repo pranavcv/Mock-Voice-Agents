@@ -86,10 +86,20 @@ To close it, Deepgram STT first (most likely in production):
   items failed as "nva was shut down before the call finished". The old single-service path also started all items at
   once, but its worker answers 503 at `MAX_CONCURRENT_SESSIONS`. To run N at a time from the UI today, use datasets of
   N items and trigger them one after another.
-- **Single service through the old backend: evaluation stays "Pending".** With the nva-format report (netra-voice-agent
-  `6d285bf`, backend `loadlab-single-service` `5da92454`) the report, the conversation trace and the audio arrive, but
-  the backend builds no turns for the item ("No turns found", "No turns to split"), so voice pre-processing never runs
-  and the item gets no `trace_id`. develop's recording job and agent-trace deadline were not ported.
+- **Post-call parity checked (2026-11-21): both systems end in the same state** (UI runs, Postgres and MinIO checked).
+  Earlier note "single service: evaluation stays Pending" was wrong: "No turns found" is logged for every voice item
+  before preprocess; evaluation waits the 10-minute voice fallback, then turns and `trace_id` are built for **both**
+  systems. Shared backend issues found (same code in `develop` and `loadlab-single-service`):
+  - **Turn text was empty for every Netra-built trace** (both systems): `detectVoicePlatformProvider` did not know
+    `netra-voice-agent`, so `nva.*` spans were read with the LiveKit keys. **Fixed locally, uncommitted, in both
+    backend checkouts**: `NVA` provider in `evaluations/constants/voice-platform-field-map.ts` (+ spec).
+  - **No per-turn audio clips** (both): nva's messages carry no `endTime`/`duration`, so no clips, no turn split, no
+    `voice-audio-ready`; evaluation always waits the 10-minute fallback. Per-turn audio is not needed (user decision),
+    so not fixed; the delay remains.
+  - **Recorder failures are not detected** (three services): backend matches identity `netra-egress`, the recorder
+    joins as `netra-recorder`.
+  - Real single-service differences left: max-duration clock starts at session start (three services: first agent
+    audio); join timeout 90 s vs 60 s; no webhook outcome metadata (only report or timeout).
 - **Single service: ~300 ms holes in the line audio** whenever the persona pauses (`QUIET_AFTER_SECONDS`), at any load.
   Kept on purpose for now; to be measured with received-audio analysis.
 - **The bridge and the recorder receive and discard nva's session telemetry.** nva's `AgentSession` publishes
