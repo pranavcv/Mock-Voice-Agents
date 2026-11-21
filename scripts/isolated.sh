@@ -242,8 +242,17 @@ cmd_record() {  # start <label> | stop: resources and the mock's records while s
       local out="$RUN_DIR/$label-$(date +%Y%m%d-%H%M%S)"
       mkdir -p "$out"
       write_manifest "$out" "$system" "$label" record
+      # Backend mode: also sample the backend's process group (Node plus the ffmpeg runs it starts for audio).
+      local hosts=()
+      if [[ "$(mode)" == backend ]]; then
+        local bpid bpgid
+        bpid="$(ss -ltnpH 'sport = :3002' 2>/dev/null | grep -oE 'pid=[0-9]+' | head -1 | cut -d= -f2)"
+        bpgid="$(ps -o pgid= -p "${bpid:-0}" 2>/dev/null | tr -d ' ')"
+        if [[ -n "$bpgid" ]]; then hosts=(--host "backend=$bpgid"); say "backend" "sampling process group $bpgid"
+        else say "backend" "not found on :3002; its CPU is not recorded"; fi
+      fi
       (cd "$ROOT" && exec setsid env -u VIRTUAL_ENV taskset -c "$INFRA_CPUS" uv run -q loadlab resources sample \
-        --project loadlab-iso --file "$out/resources.jsonl" --interval 2 </dev/null >/dev/null 2>&1) &
+        --project loadlab-iso --file "$out/resources.jsonl" --interval 2 "${hosts[@]}" </dev/null >/dev/null 2>&1) &
       echo "$! $(wc -l < "$RUN_DIR/aut-calls.jsonl" 2>/dev/null || echo 0) $out" > "$STATE_DIR/recording"
       say "recording" "$system ($(mode) mode) -> $out" ;;
     stop)

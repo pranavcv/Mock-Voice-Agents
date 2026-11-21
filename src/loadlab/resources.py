@@ -15,6 +15,7 @@ samples with the driver's `calls.jsonl`: averages per number of calls in flight,
 from __future__ import annotations
 
 import json
+import os
 import statistics
 import subprocess
 import time
@@ -82,8 +83,43 @@ def read(cid: str) -> dict[str, int] | None:
         return None
 
 
-def sample(project: str, out: Path, interval: float, refresh: float = 10.0) -> None:
-    """Sample until killed. Containers are re-listed every `refresh` seconds, so restarts are picked up."""
+CLK_TCK = os.sysconf("SC_CLK_TCK")
+
+
+def read_group(pgid: int) -> dict[str, int] | None:
+    """Raw counters of a host process group (e.g. a backend and the ffmpeg processes it starts), or None if gone.
+
+    CPU includes reaped children (cutime/cstime): a short ffmpeg run that exited between two samples is still
+    counted, in its parent's counters. Memory is the group's PSS. There is no CPU pressure for a group.
+    """
+    cpu_ticks = mem_kib = pids = 0
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            fields = Path(f"/proc/{entry}/stat").read_text().rsplit(")", 1)[1].split()
+            if int(fields[2]) != pgid:
+                continue
+            cpu_ticks += sum(int(f) for f in fields[11:15])  # utime, stime, cutime, cstime
+            for line in Path(f"/proc/{entry}/smaps_rollup").read_text().splitlines():
+                if line.startswith("Pss:"):
+                    mem_kib += int(line.split()[1])
+                    break
+            pids += 1
+        except (OSError, IndexError, ValueError):
+            continue
+    if pids == 0:
+        return None
+    usec = cpu_ticks * 1_000_000 // CLK_TCK
+    mem = mem_kib * 1024
+    return {"cpu_usec": usec, "pressure_usec": 0, "mem": mem, "anon": mem, "inactive_file": 0, "pids": pids}
+
+
+def sample(
+    project: str, out: Path, interval: float, refresh: float = 10.0, hosts: dict[str, int] | None = None
+) -> None:
+    """Sample until killed. Containers are re-listed every `refresh` seconds, so restarts are picked up.
+    `hosts` adds host process groups (name -> process group id), e.g. a backend run outside Docker."""
     ids: dict[str, str] = {}
     listed = 0.0
     prev: dict[str, tuple[float, dict[str, int]]] = {}
@@ -93,8 +129,10 @@ def sample(project: str, out: Path, interval: float, refresh: float = 10.0) -> N
             if now - listed > refresh:
                 ids, listed = containers(project), now
             row: dict[str, Any] = {"ts": round(time.time(), 3)}
-            for service, cid in sorted(ids.items()):
-                raw = read(cid)
+            sources: list[tuple[str, str]] = sorted(ids.items())
+            sources += [(name, f"pgid:{pgid}") for name, pgid in sorted((hosts or {}).items())]
+            for service, cid in sources:
+                raw = read_group(int(cid[5:])) if cid.startswith("pgid:") else read(cid)
                 if raw is None:
                     continue
                 before = prev.get(cid)
@@ -183,6 +221,44 @@ def summarize(out_dir: Path, sut: list[str]) -> dict[str, Any]:
             ys = [p[idx] for p in points]
             my = statistics.fmean(ys)
             marginal[key] = round(sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True)) / den, 3)
-    result = {"sut": sut, "by_calls_in_flight": levels, "marginal": marginal}
+    result = {
+        "sut": sut,
+        "by_calls_in_flight": levels,
+        "marginal": marginal,
+        "cpu_seconds_per_call": cpu_seconds_per_call(samples, calls, services),
+    }
     (out_dir / "resources.json").write_text(json.dumps(result, indent=2))
     return result
+
+
+def cpu_seconds_per_call(
+    samples: list[dict[str, Any]], calls: list[dict[str, Any]], services: list[str]
+) -> dict[str, Any]:
+    """CPU each service spent per call over the whole recording, above its idle rate.
+
+    Catches work that happens after a call ends (a backend assembling and encoding its audio), which the
+    per-level averages miss. Idle rate: the samples before the first call. Work = total CPU-seconds minus
+    idle rate x recording length; per call = work / calls that ran (a dispatch refused at capacity did not).
+    """
+    ran = [c for c in calls if c.get("outcome") != "rejected"]
+    if not samples or not ran:
+        return {}
+    first = min(c["launched_at"] for c in ran)
+    out: dict[str, Any] = {"calls": len(ran)}
+    for svc in services:
+        rows = [s for s in samples if svc in s]
+        if len(rows) < 2:
+            continue
+        total = 0.0
+        for before, after in zip(rows, rows[1:], strict=False):
+            total += after[svc]["cores"] * (after["ts"] - before["ts"])
+        idle_rows = [r[svc]["cores"] for r in rows if r["ts"] < first]
+        idle = statistics.fmean(idle_rows) if idle_rows else 0.0
+        span = rows[-1]["ts"] - rows[0]["ts"]
+        work = max(0.0, total - idle * span)
+        out[svc] = {
+            "idle_cores": round(idle, 3),
+            "work_cpu_s": round(work, 1),
+            "per_call_cpu_s": round(work / len(ran), 2),
+        }
+    return out

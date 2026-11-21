@@ -145,7 +145,8 @@ def cmd_resources(a: argparse.Namespace) -> None:
     if a.action == "sample":
         if a.file is None:
             raise SystemExit("sample needs --file")
-        resources.sample(a.project, a.file, a.interval)
+        hosts = {name: int(pgid) for name, _, pgid in (h.partition("=") for h in a.host or [])}
+        resources.sample(a.project, a.file, a.interval, hosts=hosts)
     else:
         if a.out is None:
             raise SystemExit("summarize needs --out")
@@ -190,6 +191,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--project", default="loadlab-iso", help="docker compose project to sample")
     s.add_argument("--file", type=Path, help="sample: JSONL to append to")
     s.add_argument("--interval", type=float, default=2.0)
+    s.add_argument(
+        "--host", action="append", help="sample a host process group too: NAME=PGID (e.g. backend=12345)"
+    )
     s.add_argument("--out", type=Path, help="summarize: a run directory with calls.jsonl and resources.jsonl")
     s.add_argument(
         "--sut", default="nva,bridge,recorder,single", help="services counted as the system under test"

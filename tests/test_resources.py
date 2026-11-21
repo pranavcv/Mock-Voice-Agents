@@ -46,3 +46,27 @@ def test_ui_runs_take_calls_in_flight_from_the_mock_records(tmp_path: Path) -> N
     calls = load_calls(tmp_path)
     assert calls == [{"launched_at": 1.0, "finished_at": 9.0, "outcome": "aut"}]
     assert in_flight(calls, 5.0) == 1 and in_flight(calls, 10.0) == 0
+
+
+def test_cpu_seconds_per_call_counts_work_after_the_calls_end(tmp_path: Path) -> None:
+    from loadlab.resources import cpu_seconds_per_call
+
+    calls = [{"launched_at": 10.0, "finished_at": 20.0, "outcome": "report"}] * 2
+    # Idle 0.1 core before the calls; 1.1 cores during them and for 10 s after (post-processing), then idle.
+    samples = [
+        {"ts": float(t), "backend": {"cores": 0.1 if t < 10 or t > 30 else 1.1}} for t in range(0, 41, 2)
+    ]
+    out = cpu_seconds_per_call(samples, calls, ["backend"])
+    assert out["calls"] == 2
+    assert out["backend"]["idle_cores"] == 0.1
+    # 1.0 core above idle in the 11 two-second samples from t=10 to t=30 (each covers the 2 s before it).
+    assert out["backend"]["work_cpu_s"] == 22.0 and out["backend"]["per_call_cpu_s"] == 11.0
+
+
+def test_read_group_sums_a_process_group() -> None:
+    import os
+
+    from loadlab.resources import read_group
+
+    raw = read_group(os.getpgrp())
+    assert raw is not None and raw["pids"] >= 1 and raw["cpu_usec"] > 0 and raw["mem"] > 0
