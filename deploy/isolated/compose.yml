@@ -42,12 +42,15 @@ x-loadlab: &loadlab
     - ${CORPUS_DIR:?}:/corpus:ro
     - ${RUN_DIR:?}:/app/out
 
+# Driver mode (default): the driver plays the backend, against this project's Redis and MinIO. Backend mode
+# (compose.backend.yml, `isolated.sh up multi --backend`): a local combat-ai-core dispatches, so the workers use its
+# keys, Redis, S3 bucket and API instead; the variables below are then set from its .env.
 x-subsystems-env: &subsystems-env
   LIVEKIT_URL: ws://livekit:7880
-  LIVEKIT_API_KEY: loadlab
+  LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-loadlab}
   LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
   COMMON_ENCRYPTION_KEY: ${COMMON_ENCRYPTION_KEY:?}
-  REDIS_URL: redis://redis:6379/0
+  REDIS_URL: ${SUT_REDIS_URL:-redis://redis:6379/0}
   NUM_IDLE_PROCESSES: ${WARM_CALLS:-2}
   DRAIN_TIMEOUT_SECONDS: "30"
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -59,7 +62,7 @@ services:
     image: livekit/livekit-server:v1.13.11
     command: ["--config", "/etc/livekit.yaml"]
     environment:
-      LIVEKIT_KEYS: "loadlab: ${LIVEKIT_API_SECRET:?}"
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-loadlab}: ${LIVEKIT_API_SECRET:?}"
     volumes: ["./livekit.yaml:/etc/livekit.yaml:ro"]
     extra_hosts: ["host.docker.internal:host-gateway"]
     # API for the driver on the host. Media stays inside the network (node_ip below is this container's address).
@@ -84,14 +87,20 @@ services:
     ports: ["127.0.0.1:19000:9000"]
     volumes: [minio-data:/data]
 
+  # Fixed addresses: a backend on the host stores agent and provider URLs, and both it and the containers must reach
+  # them (ws://172.30.0.20:8765/ws?profile=..., http://172.30.0.21:8766/v1).
   mock-aut:
     <<: *loadlab
+    networks:
+      iso: { ipv4_address: 172.30.0.20 }
     command: ["aut", "--corpus", "/corpus", "--profiles", "/app/profiles/aut.yaml", "--port", "8765",
               "--records", "/app/out/aut-calls.jsonl"]
     environment: { PORT: "8765" }
 
   fake-openai:
     <<: *loadlab
+    networks:
+      iso: { ipv4_address: 172.30.0.21 }
     command: ["providers", "--corpus", "/corpus", "--profiles", "/app/profiles/providers.yaml", "--port", "8766"]
     environment: { PORT: "8766" }
 
@@ -127,7 +136,7 @@ services:
     memswap_limit: ${NVA_MEM:-3g}
     environment:
       <<: *subsystems-env
-      NETRA_BACKEND_URL: http://host.docker.internal:${SINK_PORT:-8091}
+      NETRA_BACKEND_URL: ${SUT_BACKEND_URL:-http://host.docker.internal:8091}
       PROMETHEUS_PORT: "9100"
 
   bridge:
@@ -154,11 +163,11 @@ services:
       <<: *subsystems-env
       LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE: "0"
       PROMETHEUS_PORT: "9103"
-      S3_BUCKET: recordings
-      S3_ENDPOINT_URL: http://minio:9000
-      AWS_ACCESS_KEY_ID: loadlab
-      AWS_SECRET_ACCESS_KEY: ${MINIO_PASSWORD:?}
-      AWS_DEFAULT_REGION: us-east-1
+      S3_BUCKET: ${SUT_S3_BUCKET:-recordings}
+      S3_ENDPOINT_URL: ${SUT_S3_ENDPOINT:-http://minio:9000}
+      AWS_ACCESS_KEY_ID: ${SUT_S3_KEY:-loadlab}
+      AWS_SECRET_ACCESS_KEY: ${SUT_S3_SECRET:-${MINIO_PASSWORD:?}}
+      AWS_DEFAULT_REGION: ${SUT_S3_REGION:-us-east-1}
 
   # --- system under test: single service (netra-voice-agent, process per call) ----------------------------------
   single:

@@ -1,0 +1,15 @@
+# livekit-server for the isolated environment in backend mode (compose.backend.yml). Keys come from LIVEKIT_KEYS (the
+# backend's LIVEKIT_API_KEY and LIVEKIT_API_SECRET); the webhook is signed with that key, which the backend verifies.
+port: 7880
+prometheus_port: 6789
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  node_ip: 172.30.0.10
+  use_external_ip: false
+webhook:
+  api_key: devkey
+  urls:
+    - http://host.docker.internal:3002/voice-simulation/livekit/webhook
+logging:
+  level: info

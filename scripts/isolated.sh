@@ -3,6 +3,8 @@
 #
 #   scripts/isolated.sh build [multi|single|mocks|all]   build images from the checked-out commits (refuses dirty trees)
 #   scripts/isolated.sh up multi|single                  start the infra and that system (stops the other one)
+#   scripts/isolated.sh up multi --backend               same, but a local combat-ai-core (:3002) dispatches (UI runs)
+#   scripts/isolated.sh record start <label> | stop      record resources + the mock's per-call records (UI runs)
 #   scripts/isolated.sh status                           what runs, which commit, which CPUs and memory
 #   scripts/isolated.sh drive multi|single <label> [loadlab drive options...]   e.g. --steps 1,2 --hold 120
 #     (PROFILE=<mock AUT profile> picks the agent, default realistic; BASELINE_S idle seconds before the first call)
@@ -22,7 +24,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE_FILE="$ROOT/deploy/isolated/compose.yml"
+BACKEND_COMPOSE_FILE="$ROOT/deploy/isolated/compose.backend.yml"
 STATE_DIR="$ROOT/.isolated"
+BACKEND_ENV="${BACKEND_ENV:-$ROOT/../combat-ai-core/.env}"
 export SUBSYSTEMS_DIR="${SUBSYSTEMS_DIR:-$(cd "$ROOT/../netra-voice-subsystems" && pwd)}"
 export SINGLE_DIR="${SINGLE_DIR:-$(cd "$ROOT/../netra-voice-agent" && pwd)}"
 export CORPUS_DIR="${CORPUS_DIR:-$ROOT/corpus-data}"
@@ -53,7 +57,15 @@ secrets_env() {
     } >"$STATE_DIR/env")
   fi
   set -a; source "$STATE_DIR/env"; set +a
+  if [[ "$(mode)" == backend ]]; then
+    [[ -f "$BACKEND_ENV" ]] || die "backend env not found: $BACKEND_ENV (set BACKEND_ENV)"
+    local generated; generated="$(python3 -I "$ROOT/scripts/backend_env.py" "$BACKEND_ENV")" || die "backend env unusable"
+    eval "$generated"
+  fi
+  return 0
 }
+
+mode() { cat "$STATE_DIR/mode" 2>/dev/null || echo driver; }
 
 mem_split() {  # SUT_MEM_TOTAL (e.g. 6g, 6144m) -> NVA_MEM / BRIDGE_MEM / RECORDER_MEM in MiB, 50/25/25
   local total="$SUT_MEM_TOTAL" mib
@@ -82,7 +94,10 @@ revs() {
   SINGLE_REV="$(rev_of "$SINGLE_DIR" .)"
 }
 
-dc() { docker compose -f "$COMPOSE_FILE" "$@"; }
+dc() {
+  if [[ "$(mode)" == backend ]]; then docker compose -f "$COMPOSE_FILE" -f "$BACKEND_COMPOSE_FILE" "$@"
+  else docker compose -f "$COMPOSE_FILE" "$@"; fi
+}
 
 # --- commands ---------------------------------------------------------------------------------------------------
 
@@ -134,8 +149,17 @@ wait_for() {  # description, seconds, command...
 registered() { dc logs "$1" 2>/dev/null | grep -q "registered worker"; }
 
 cmd_up() {
-  local system="${1:-}"
+  local system="${1:-}" flag="${2:-}"
   [[ "$system" == multi || "$system" == single ]] || die "up multi | up single"
+  [[ -f "$STATE_DIR/recording" ]] && die "a recording is running: scripts/isolated.sh record stop first"
+  mkdir -p "$STATE_DIR"
+  if [[ "$flag" == --backend ]]; then
+    [[ "$system" == multi ]] || die "--backend is for the three services: the current backend cannot dispatch the single service"
+    curl -s -o /dev/null -m 3 http://127.0.0.1:3002 || die "no backend on :3002"
+    echo backend > "$STATE_DIR/mode"
+  else
+    echo driver > "$STATE_DIR/mode"
+  fi
   secrets_env; mem_split; revs
   [[ -f "$CORPUS_DIR/manifest.json" ]] || die "no corpus at $CORPUS_DIR"
   mkdir -p "$RUN_DIR"
@@ -147,6 +171,7 @@ cmd_up() {
   ensure_images "$system"
   if [[ "$system" == multi ]]; then dc --profile single stop "${SINGLE[@]}" 2>/dev/null || true
   else dc --profile multi stop "${MULTI[@]}" 2>/dev/null || true; fi
+  [[ "$(mode)" == backend ]] && say "mode" "backend: combat-ai-core :3002 dispatches; LiveKit on :7880 with its keys"
   say "infra" "livekit, redis, minio, mocks, monitoring on CPUs $INFRA_CPUS"
   dc up -d --no-build --remove-orphans livekit redis minio mock-aut fake-openai prometheus grafana
   wait_for "minio" 60 curl -sf http://127.0.0.1:19000/minio/health/live
@@ -180,35 +205,70 @@ cmd_status() {
       [[ "$mem" == 0 ]] && mem="-" || mem="$(( mem / 1048576 ))MiB"
       printf '  %-12s %-34s cpus %-10s mem %-8s %s\n' "$svc" "$img" "$cpus" "$mem" "$st"
     done
+  printf '  mode: %s\n' "$(mode)"
+  [[ -f "$STATE_DIR/recording" ]] && printf '  recording into: %s\n' "$(cut -d' ' -f3 "$STATE_DIR/recording")"
   curl -sf -m 2 http://127.0.0.1:18080/healthz >/dev/null 2>&1 && printf '  single /healthz: %s\n' "$(curl -s http://127.0.0.1:18080/healthz)"
   printf '  checked out: subsystems %s (%s), single %s (%s), loadlab %s\n' \
     "$(git -C "$SUBSYSTEMS_DIR" rev-parse --abbrev-ref HEAD)" "$SUBSYSTEMS_REV" \
     "$(git -C "$SINGLE_DIR" rev-parse --abbrev-ref HEAD)" "$SINGLE_REV" "$LOADLAB_REV"
 }
 
-running_image() { docker inspect -f '{{.Config.Image}}' "loadlab-iso-$1-1" 2>/dev/null; }
+write_manifest() {  # out, system, label, args...: what was tested, next to the results
+  local out="$1" system="$2" label="$3"; shift 3
+  python3 -I - "$out/manifest.json" "$system" "$label" "$(mode)" "$SUT_CPUS" "$INFRA_CPUS" "$SUT_MEM_TOTAL" \
+    "$NVA_MEM" "$BRIDGE_MEM" "$RECORDER_MEM" "$WARM_CALLS" "$@" <<'PY'
+import json, subprocess, sys
+out, system, label, mode, sut, infra, total, nva, bridge, rec, warm, *args = sys.argv[1:]
+images = {s: subprocess.run(["docker", "inspect", "-f", "{{.Config.Image}}", f"loadlab-iso-{s}-1"],
+                            capture_output=True, text=True).stdout.strip() or None
+          for s in ["nva", "bridge", "recorder", "single", "mock-aut", "livekit"]}
+json.dump({"system": system, "label": label, "mode": mode, "images": images, "sut_cpus": sut, "infra_cpus": infra,
+           "sut_mem_total": total, "mem": {"nva": nva, "bridge": bridge, "recorder": rec, "single": total},
+           "warm_calls": warm, "args": args}, open(out, "w"), indent=2)
+PY
+}
+
+cmd_record() {  # start <label> | stop: resources and the mock's records while something else (the UI) starts calls
+  local action="${1:-}"
+  secrets_env; mem_split; ALLOW_DIRTY=1 revs
+  case "$action" in
+    start)
+      local label="${2:-}"; [[ -n "$label" ]] || die "record start <label>"
+      [[ -f "$STATE_DIR/recording" ]] && die "already recording into $(cut -d' ' -f3 "$STATE_DIR/recording"): record stop first"
+      local system=multi
+      [[ "$(docker inspect -f '{{.State.Running}}' loadlab-iso-single-1 2>/dev/null)" == true ]] && system=single
+      local out="$RUN_DIR/$label-$(date +%Y%m%d-%H%M%S)"
+      mkdir -p "$out"
+      write_manifest "$out" "$system" "$label" record
+      (cd "$ROOT" && exec setsid env -u VIRTUAL_ENV taskset -c "$INFRA_CPUS" uv run -q loadlab resources sample \
+        --project loadlab-iso --file "$out/resources.jsonl" --interval 2 </dev/null >/dev/null 2>&1) &
+      echo "$! $(wc -l < "$RUN_DIR/aut-calls.jsonl" 2>/dev/null || echo 0) $out" > "$STATE_DIR/recording"
+      say "recording" "$system ($(mode) mode) -> $out" ;;
+    stop)
+      [[ -f "$STATE_DIR/recording" ]] || die "not recording"
+      local pid start out; read -r pid start out < "$STATE_DIR/recording"
+      kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+      rm -f "$STATE_DIR/recording"
+      tail -n +$(( start + 1 )) "$RUN_DIR/aut-calls.jsonl" > "$out/aut-calls.jsonl" 2>/dev/null || true
+      (cd "$ROOT" && env -u VIRTUAL_ENV uv run -q loadlab resources summarize --out "$out" >/dev/null) || true
+      say "recorded" "$out ($(wc -l < "$out/aut-calls.jsonl") calls seen by the mock)" ;;
+    *) die "record start <label> | record stop" ;;
+  esac
+}
 
 cmd_drive() {
   local system="${1:-}" label="${2:-}"
   [[ "$system" == multi || "$system" == single ]] && [[ -n "$label" ]] || die "drive multi|single <label> [drive options]"
   shift 2
   secrets_env; mem_split; ALLOW_DIRTY=1 revs
+  [[ "$(mode)" == driver ]] || die "the environment is in backend mode (UI runs): scripts/isolated.sh up $system first"
   local svc; [[ "$system" == multi ]] && svc=nva || svc=single
   [[ "$(docker inspect -f '{{.State.Running}}' "loadlab-iso-$svc-1" 2>/dev/null)" == true ]] \
     || die "$system is not up: scripts/isolated.sh up $system"
   local out="$RUN_DIR/$label-$(date +%Y%m%d-%H%M%S)"
   mkdir -p "$out"
   local aut_start; aut_start="$(wc -l < "$RUN_DIR/aut-calls.jsonl" 2>/dev/null || echo 0)"
-  python3 -I - "$out/manifest.json" <<EOF
-import json, subprocess, sys
-images = {s: subprocess.run(["docker", "inspect", "-f", "{{.Config.Image}}", f"loadlab-iso-{s}-1"],
-                            capture_output=True, text=True).stdout.strip() or None
-          for s in ["nva", "bridge", "recorder", "single", "mock-aut", "livekit"]}
-json.dump({"system": "$system", "label": "$label", "images": images, "sut_cpus": "$SUT_CPUS",
-           "infra_cpus": "$INFRA_CPUS", "sut_mem_total": "$SUT_MEM_TOTAL",
-           "mem": {"nva": "$NVA_MEM", "bridge": "$BRIDGE_MEM", "recorder": "$RECORDER_MEM", "single": "$SUT_MEM_TOTAL"},
-           "warm_calls": "$WARM_CALLS", "args": sys.argv[2:]}, open(sys.argv[1], "w"), indent=2)
-EOF
+  write_manifest "$out" "$system" "$label" "$@"
   local common=(--aut-url "ws://mock-aut:8765/ws?profile=${PROFILE:-realistic}" --provider-url http://fake-openai:8766/v1
                 --sink-port "$SINK_PORT" --label "$label" --out "$out")
   # Resources from cgroup v2 for every container, with an idle baseline before the first call.
@@ -242,7 +302,8 @@ EOF
 
 case "${1:-}" in
   build) cmd_build "${2:-all}" ;;
-  up) cmd_up "${2:-}" ;;
+  up) cmd_up "${2:-}" "${3:-}" ;;
+  record) cmd_record "${2:-}" "${3:-}" ;;
   down) cmd_down "${2:-}" ;;
   status) cmd_status ;;
   drive) shift; cmd_drive "$@" ;;

@@ -37,3 +37,12 @@ def test_summary_groups_by_calls_in_flight_and_fits_the_marginal_cost(tmp_path: 
     assert levels["2"]["sut_total"] == {"cores": 2.0, "ws_mib": 1400.0}
     assert result["marginal"] == {"cores_per_call": 0.5, "mib_per_call": 200.0}
     assert (tmp_path / "resources.json").exists()
+
+
+def test_ui_runs_take_calls_in_flight_from_the_mock_records(tmp_path: Path) -> None:
+    from loadlab.resources import load_calls
+
+    _write(tmp_path / "aut-calls.jsonl", [{"started_at": 1.0, "ended_at": 9.0, "session_id": "s"}])
+    calls = load_calls(tmp_path)
+    assert calls == [{"launched_at": 1.0, "finished_at": 9.0, "outcome": "aut"}]
+    assert in_flight(calls, 5.0) == 1 and in_flight(calls, 10.0) == 0

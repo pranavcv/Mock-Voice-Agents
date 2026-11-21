@@ -128,9 +128,22 @@ def _mean(values: list[float]) -> float:
     return round(statistics.fmean(values), 3) if values else 0.0
 
 
+def load_calls(out_dir: Path) -> list[dict[str, Any]]:
+    """The driver's call rows; for runs started elsewhere (the backend UI), the mock AUT's records instead."""
+    path = out_dir / "calls.jsonl"
+    if path.exists():
+        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    rows = []
+    for line in (out_dir / "aut-calls.jsonl").read_text().splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            rows.append({"launched_at": rec["started_at"], "finished_at": rec["ended_at"], "outcome": "aut"})
+    return rows
+
+
 def summarize(out_dir: Path, sut: list[str]) -> dict[str, Any]:
     """Average resources per number of calls in flight, and the marginal cost per call of the SUT services."""
-    calls = [json.loads(line) for line in (out_dir / "calls.jsonl").read_text().splitlines() if line.strip()]
+    calls = load_calls(out_dir)
     samples = [
         json.loads(line) for line in (out_dir / "resources.jsonl").read_text().splitlines() if line.strip()
     ]
