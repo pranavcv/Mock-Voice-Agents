@@ -182,6 +182,20 @@ silence inside speech (audio the sender lost). Pauses between sentences and turn
 - Unhealthy single-service calls (1 at 4, 2 at 20) ended as `silence` (the shared silence-during-monologue bug), not
   from audio problems.
 
+**Why the three services stutter (20-call wave, from their logs and cgroup data):** CPU starvation of real-time
+loops. They needed 5.9 of 6 threads and waited for a CPU 60-94% of the time (at 10 calls: 3.7 threads, 11-17%).
+Each call is three Python processes (nva, bridge, recorder) that must each move a frame every 20 ms; starved, their
+event loops stalled: nva 416 times (max 3.8 s), bridge 151 (max 13.6 s), recorder 135 (max 23.9 s). A stalled
+producer means frames that never get made, and the LiveKit audio path fills them with silence, so most dropouts are
+digital silence inside speech; the longest hole (13.2 s) matches the bridge's longest stall (13.6 s). The recorder
+logged about 5,100 "mixer dropped audio" in the same wave, so recordings have holes too. Every call still reported
+`completed`. The single service has one process per call and no relay hop, so a stall delays audio slightly
+instead of cutting a hole into a sentence.
+
+**Wasted work found here:** in the same wave the bridge and the recorder each received and discarded about 4,600
+`lk.agent.session` data streams (and about 460 `lk.transcription` streams) that nva publishes into the room. CPU
+spent on the processes that then fall behind; fixable (nva stops publishing, or the two stop subscribing).
+
 ---
 
 ## 4. Findings
@@ -207,6 +221,10 @@ silence inside speech (audio the sender lost). Pauses between sentences and turn
    single service with `ORT_DISABLE_TELEMETRY=1`.
 10. **cAdvisor (0.49-0.53) sees no containers on Docker 29 with the containerd image store**; replaced by
     `loadlab resources`.
+11. **Three services stutter under CPU starvation while reporting success**: at 20 calls on 3 cores, 18 of 18 calls
+    had dropouts inside speech (up to 13 s); none at 10. Cause above (section 3.5).
+12. **nva's session telemetry streams reach every participant**: the bridge and recorder each discard thousands per
+    wave (`lk.agent.session`, `lk.transcription`).
 
 Details and fixes for 5-8 and 10: [GAPS.md](GAPS.md).
 

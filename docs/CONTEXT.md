@@ -1,6 +1,6 @@
 # Working context: voice-simulation load testing and the architecture comparison
 
-Start here. State of the work as of **2026-11-21, end of day**: the goal, what exists, how to run it, the exact
+Start here. State of the work as of **2026-11-21, late evening**: the goal, what exists, how to run it, the exact
 state of the machine, decisions, and what is next. Results are in [REPORT.md](REPORT.md). Other references:
 [README](../README.md) (commands), [JOURNEY](JOURNEY.md) (why the mocks are built this way), [GAPS](GAPS.md)
 (what is not covered, known issues), [RUNBOOK](RUNBOOK.md) (staging campaign, not started).
@@ -23,9 +23,17 @@ version (`feat/livecall`) is tested.
 
 Why audio matters: an earlier load test of the (shared-process) single service "worked" but the audio stuttered.
 
-**Where we are:** both systems run in an isolated environment and from the UI; first comparisons are done
-([REPORT.md](REPORT.md)); the single service has been brought to near-parity on the custom websocket path. The final
-report is written only when the user declares the tests done; until then [REPORT.md](REPORT.md) is the report.
+**Where we are:** both systems run in an isolated environment and from the UI; comparisons, a cost breakdown
+including the backend, and a stutter analysis of the received audio are done ([REPORT.md](REPORT.md)); the single
+service has been brought to near-parity on the custom websocket path. **Not yet ready for the final artifact** (see
+section 7: re-run with the current single service, find each system's limit, soak). The user has further ideas to
+bring in the next session. The final artifact is made only when the user says the tests are done; until then
+[REPORT.md](REPORT.md) is the report.
+
+**Headline so far:** on the same 3 cores / 6 GiB, the three services stutter (dropouts of up to 13 s inside the
+persona's speech, while every call reports `completed`) at 20 calls and fail most calls at 40; the single service ran
+40 at once with no audible stutter, at about 3-5x less CPU per call (backend included). Cause of the stutter: CPU
+starvation of three real-time Python processes per call plus LiveKit (REPORT.md section 3.5).
 
 ---
 
@@ -34,11 +42,12 @@ report is written only when the user declares the tests done; until then [REPORT
 | Thing | State |
 | --- | --- |
 | Backend on :3002 | **The old branch**, from the worktree `../combat-ai-core-single` (`loadlab-single-service` `5da92454`), started by Claude with `API_BASE_URL=http://host.docker.internal:3002 VOICE_SIM_WORKER_BASE_URL=http://localhost:18080 npm run start:dev`, log `.isolated/backend-single.log`. Not the user's terminal |
-| Isolated env | Up, **backend mode**, **single service** running (`loadlab-sut/single:e404e3bd0a`); three services stopped. Infra (LiveKit on :7880 with the backend's keys, Redis, MinIO, mocks at 172.30.0.20/.21, Prometheus, Grafana) up |
+| Isolated env | Up, **driver mode**, **three services** running (`0fdc288cb0`); single service stopped (image `loadlab-sut/single:e404e3bd0a` built). LiveKit on :17880 with the env's own keys. For UI runs switch with `scripts/isolated.sh up single --backend` (matches the backend now running) or `up multi --backend` (needs `develop` on :3002) |
 | Local stack (`scripts/local-stack.sh`) | Down (`up` of the isolated env stops it; they would compete for CPU and port 7880) |
 | Frontend | The user's, on :3000 |
 | Backend UI config changed | Provider "mock-models" base URL is `http://172.30.0.21:8766/v1` (was `http://127.0.0.1:18866/v1`, needed again for the local stack). Agent "Iso mock agent" = `ws://172.30.0.20:8765/ws?profile=realistic` (the old "Realistic Agent Mock" was replaced) |
 | Old stack | `egress-memtest` compose project stopped (not removed): `docker compose -p egress-memtest start` |
+| Disk | `out/iso/` holds about 0.5 GB of run data (raw audio for each call); delete old runs when no longer needed |
 
 **Switch the backend** (only one runs on :3002):
 
@@ -68,9 +77,10 @@ Then `scripts/isolated.sh up multi --backend` or `up single --backend` to match.
 | Resources | `loadlab resources sample / summarize` | Per-container CPU, working-set memory, processes, CPU pressure from cgroup v2; `--host NAME=PGID` adds a host process group (the backend and its ffmpeg runs). Summary per calls in flight, marginal cost, and CPU-seconds per call including work after calls end |
 | Isolated env | `scripts/isolated.sh` | Section 4 |
 | Local stack | `scripts/local-stack.sh up/down/status/logs` | Three services in dev mode on the host against the local backend (pinned LiveKit, `uv sync --frozen`, metrics ports 9100/9102/9103) |
+| Audio check | `loadlab audio analyze --dir <run>/audio` | Rebuilds what a listener with a 60 ms buffer hears from the mock's saved audio (`--save-audio`, always on in the isolated env), writes a WAV per call, and counts dropouts inside speech: `late` (underrun) and `silent` (digital silence inside speech). `audio.json` per run with each call's worst moments. Validated by listening: the dropouts it found were audible, its clean calls were clean |
 | Mock self-test | `loadlab bench` | Checks the mock is not the bottleneck (~150 calls per replica) |
 | Deploy files | `deploy/` | Isolated env (`deploy/isolated/`), staging compose (mocks, observability, node agents), Grafana dashboard |
-| Tests | `uv run pytest` | 71 tests, including contract tests against the bridge's own event models |
+| Tests | `uv run pytest` | 73 tests, including contract tests against the bridge's own event models |
 
 Checks: `uv run ruff format . && uv run ruff check . && uv run pyright && uv run pytest`.
 
@@ -98,7 +108,12 @@ scripts/isolated.sh status | down [--all]
   `../combat-ai-core/.env` via `scripts/backend_env.py`, never printed. Mocks have fixed addresses the backend stores:
   agent `ws://172.30.0.20:8765/ws?profile=...`, provider `http://172.30.0.21:8766/v1`.
 - **Every run** writes `out/iso/<label>-<time>/`: `manifest.json` (images, CPU sets, limits), `resources.jsonl/.json`,
-  the mock's `aut-calls.jsonl`, and for driver runs `calls.jsonl`, `summary.json`, `verify.json`.
+  the mock's `aut-calls.jsonl`, `audio/` (the received audio per call, raw and as WAV) with `audio.json` (dropout
+  analysis), and for driver runs `calls.jsonl`, `summary.json`, `verify.json`. `record stop` and `drive` collect and
+  analyze the audio automatically.
+- **Stutter campaign used:** `scripts/isolated.sh drive <system> <label> --steps N --max-calls N --hold 900
+  --launch-rate 20 --max-duration 90 --call-timeout 300` (one wave of N calls at once, default scenario without
+  background noise so `silent` dropouts are detectable).
 - **Metrics:** Prometheus :19090 scrapes the mocks, LiveKit, the three services' workers (9100/9102/9103) and the
   single service (9104, `nva_single_*`). Grafana :13000 (admin, `GRAFANA_PASSWORD` in `.isolated/env`).
 - **Pinned images:** livekit-server v1.13.11, redis 7.2.4, MinIO by digest (no release tags on Docker Hub any more),
@@ -142,17 +157,24 @@ No schema differences between `loadlab-single-service` and `develop`: both share
 
 ## 7. Open items and next steps
 
-1. **Single service in the UI: evaluation stays "Pending"** on the old backend ("No turns found" for the item, no
-   `trace_id`). Port the part of develop that builds turns from nva's trace (and its recording job / agent-trace
-   deadline), or decide the backend direction first.
-2. **Re-run the comparisons with the current single service** (`e404e3b`): the numbers in REPORT.md used `27bf05c`
-   (SDK 1.8.13, Python 3.12, old report).
-3. **Step tests** for each system's limit on 3 cores (three services 1-6, single 20-60).
-4. **Stutter analysis without listening:** mock saves received audio; dropout detector; alignment with the known
-   corpus clips; PESQ score. Proposed, not built.
-5. **Backend direction if the single service is chosen:** `develop` needs a dispatch path for it again.
-6. Single-service leftovers: Vapi / LiveKit agent event handling, call timers.
-7. Housekeeping: give this repo a remote; restore the "mock-models" URL and run the backend from the user's terminal
-   when going back to the local stack.
+**Proposed final test batch (about 1.5-2 h, all automated, before the final artifact):**
+1. Re-run the cost run and the 40-call UI comparison with the current single service (`e404e3b`); the REPORT.md
+   numbers for the single service in 3.1-3.3 used `27bf05c` (SDK 1.8.13 / Python 3.12, no transcript report).
+2. Step tests with the audio check to find where each system starts to stutter on 3 cores: three services 10, 12, 14,
+   16, 18; single 40, 50, 60, 80. Headline number: calls per core before stutter.
+3. A 30-minute soak for each system at about 70% of its limit (memory growth, degradation over time).
 
-Findings so far are listed in REPORT.md section 4 and detailed in GAPS.md.
+**Other open items:**
+- **Single service in the UI: evaluation stays "Pending"** on the old backend ("No turns found", no `trace_id`).
+  Port the part of develop that builds turns from nva's trace (and its recording job / agent-trace deadline), or
+  decide the backend direction first.
+- **Backend direction if the single service is chosen:** `develop` needs a dispatch path for it again.
+- **Three services, cheap win:** stop the bridge and recorder receiving nva's `lk.agent.session` /
+  `lk.transcription` streams (thousands discarded per wave; GAPS.md).
+- Not covered yet: Vapi / LiveKit agents, background-noise calls (the audio check sees only `late` holes there),
+  fault injection, quality scoring of distorted (not missing) audio (PESQ against the corpus clips).
+- Single-service leftovers: Vapi / LiveKit agent event handling, call timers.
+- Housekeeping: give this repo a remote; restore the "mock-models" URL and run the backend from the user's terminal
+  when going back to the local stack.
+
+Findings are listed in REPORT.md section 4 and detailed in GAPS.md.

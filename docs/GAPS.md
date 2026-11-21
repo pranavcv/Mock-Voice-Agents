@@ -92,3 +92,11 @@ To close it, Deepgram STT first (most likely in production):
   and the item gets no `trace_id`. develop's recording job and agent-trace deadline were not ported.
 - **Single service: ~300 ms holes in the line audio** whenever the persona pauses (`QUIET_AFTER_SECONDS`), at any load.
   Kept on purpose for now; to be measured with received-audio analysis.
+- **The bridge and the recorder receive and discard nva's session telemetry.** nva's `AgentSession` publishes
+  `lk.agent.session` byte streams and `lk.transcription` text streams into the room; LiveKit delivers them to every
+  participant, and the bridge and recorder log "ignoring ... no callback attached" for each (about 4,600 and 460 per
+  20-call wave, each). CPU on the processes that fall behind first under load. Fix: nva stops publishing what nobody
+  in the room reads, or the bridge and recorder do not subscribe to those topics.
+- **Three services: "completed" calls can be full of dropouts.** Under CPU starvation the persona's audio to the AUT
+  has holes of digital silence (up to 13 s at 20 calls on 3 cores) while every report says `completed`. Only the
+  received-audio check (`loadlab audio analyze`) shows it.
