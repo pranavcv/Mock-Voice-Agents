@@ -369,6 +369,11 @@ transport (no report field for them yet); any `call.ended` reads as the AUT endi
 - **The report lives in this repo** as Markdown, updated as tests run. A final artifact is made only when the tests are
   declared done.
 - **This repo is committed** (`main`, local).
+- **Single-service parity work (2026-11-21):** add nva's end-of-call report format (transcript, messages, tool calls),
+  Prometheus metrics (`PROMETHEUS_PORT`), and pin livekit-agents 1.8.11 on Python 3.13, on netra-voice-agent
+  `loadlab`. The old backend worktree (`../combat-ai-core-single`, branch `loadlab-single-service`) is changed to
+  accept that report, for UI runs. Not doing: continuous silence frames (the ~300 ms gaps stay, measured but not
+  fixed) and the loop-monitor switch (stalls seen only during the 40-call start burst, no crashes).
 
 - **Branches:** the subsystems' `loadlab` has the events refactor and `PROMETHEUS_PORT` on latest `develop`;
   netra-voice-agent's `loadlab` is `feat/livecall`. Single-service runs use the backend branch
