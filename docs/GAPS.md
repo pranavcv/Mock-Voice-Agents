@@ -128,3 +128,22 @@ To close it, Deepgram STT first (most likely in production):
 - **The loan agent's own telemetry now goes to the local backend** (`voice-ai-eval/voice-agent/.env`, backup
   `.env.bak-loadlab-*`), so backend CPU in LiveKit runs includes ingesting its traces and audio: not comparable
   between runs until that is controlled.
+
+## Mock realism (2026-11-22): why real calls cost more CPU than the mock, and the fix
+
+- **Cause:** the `realistic` mock profile sent audio only while speaking (`silence: none`) and about 100 events per
+  call; real platforms stream 20 ms frames continuously (silence included) and send many more events (Vapi: about
+  770 per call, partial transcripts, `llm.output` per token, `tts.progress`).
+- **Fix (no code change):** agent "Iso mock agent (continuous, firehose)", URL
+  `ws://172.30.0.20:8765/ws?profile=realistic&silence=fill&events=firehose`. Used for every load test from now on.
+- **Result, services only, CPU-seconds per minute of call (one call each, idle-subtracted):**
+
+  | | Old mock | Continuous + firehose mock | Real Vapi |
+  | --- | --- | --- | --- |
+  | Three services (nva + bridge + recorder) | 17.7 | 22.1 (8.9 + 7.7 + 5.4) | 27.3 (10.1 + 11.0 + 6.2) |
+  | Single service | 6.0 | 11.8 | 13 |
+
+- **What is left (~10-20%)** is mostly the bridge's and the single service's Vapi connector (Vapi's own message
+  mix and parsing), i.e. agent-type-specific, not a mock flaw. A fake Vapi API (`VAPI_BASE_URL` / `VAPI_API_BASE`)
+  would close it; not built (cost/benefit). Read load-test capacities as for custom websocket agents, and expect
+  Vapi agents to need roughly 10-20% more CPU on both systems; LiveKit agents 3-5x more (WebRTC both ways).
