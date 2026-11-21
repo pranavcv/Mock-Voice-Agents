@@ -86,3 +86,9 @@ To close it, Deepgram STT first (most likely in production):
   items failed as "nva was shut down before the call finished". The old single-service path also started all items at
   once, but its worker answers 503 at `MAX_CONCURRENT_SESSIONS`. To run N at a time from the UI today, use datasets of
   N items and trigger them one after another.
+- **Single service through the old backend: evaluation stays "Pending".** With the nva-format report (netra-voice-agent
+  `6d285bf`, backend `loadlab-single-service` `5da92454`) the report, the conversation trace and the audio arrive, but
+  the backend builds no turns for the item ("No turns found", "No turns to split"), so voice pre-processing never runs
+  and the item gets no `trace_id`. develop's recording job and agent-trace deadline were not ported.
+- **Single service: ~300 ms holes in the line audio** whenever the persona pauses (`QUIET_AFTER_SECONDS`), at any load.
+  Kept on purpose for now; to be measured with received-audio analysis.
