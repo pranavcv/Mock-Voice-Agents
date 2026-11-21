@@ -3,7 +3,7 @@
 #
 #   scripts/isolated.sh build [multi|single|mocks|all]   build images from the checked-out commits (refuses dirty trees)
 #   scripts/isolated.sh up multi|single                  start the infra and that system (stops the other one)
-#   scripts/isolated.sh up multi --backend               same, but a local combat-ai-core (:3002) dispatches (UI runs)
+#   scripts/isolated.sh up multi|single --backend       same, but a local combat-ai-core (:3002) dispatches (UI runs)
 #   scripts/isolated.sh record start <label> | stop      record resources + the mock's per-call records (UI runs)
 #   scripts/isolated.sh status                           what runs, which commit, which CPUs and memory
 #   scripts/isolated.sh drive multi|single <label> [loadlab drive options...]   e.g. --steps 1,2 --hold 120
@@ -154,7 +154,9 @@ cmd_up() {
   [[ -f "$STATE_DIR/recording" ]] && die "a recording is running: scripts/isolated.sh record stop first"
   mkdir -p "$STATE_DIR"
   if [[ "$flag" == --backend ]]; then
-    [[ "$system" == multi ]] || die "--backend is for the three services: the current backend cannot dispatch the single service"
+    # The single service needs a backend that still dispatches to it: combat-ai-core `loadlab-single-service`,
+    # started with VOICE_SIM_WORKER_BASE_URL=http://localhost:18080 and API_BASE_URL=http://host.docker.internal:3002
+    # (its callback URL; `localhost` is the container itself). Both use the backend's provider-config key.
     curl -s -o /dev/null -m 3 http://127.0.0.1:3002 || die "no backend on :3002"
     echo backend > "$STATE_DIR/mode"
   else
