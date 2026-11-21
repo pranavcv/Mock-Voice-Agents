@@ -19,3 +19,7 @@ scrape_configs:
       - { targets: ["nva:9100"], labels: { service: netra-voice-agent } }
       - { targets: ["bridge:9102"], labels: { service: netra-bridge } }
       - { targets: ["recorder:9103"], labels: { service: netra-recorder } }
+
+  # Single service: its own metrics (nva_single_*), from the main process.
+  - job_name: single
+    static_configs: [{ targets: ["single:9104"], labels: { service: netra-voice-agent-single } }]

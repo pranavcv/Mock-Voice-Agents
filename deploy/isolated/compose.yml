@@ -183,6 +183,7 @@ services:
       # Capacity is what the test measures: the per-replica cap must not be what stops it.
       MAX_CONCURRENT_SESSIONS: "100"
       IDLE_CALL_PROCESSES: ${WARM_CALLS:-2}
+      PROMETHEUS_PORT: "9104"
       DRAIN_TIMEOUT_SECONDS: "30"
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports: ["127.0.0.1:18080:8080"]
