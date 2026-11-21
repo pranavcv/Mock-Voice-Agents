@@ -110,3 +110,21 @@ To close it, Deepgram STT first (most likely in production):
 - **Three services: "completed" calls can be full of dropouts.** Under CPU starvation the persona's audio to the AUT
   has holes of digital silence (up to 13 s at 20 calls on 3 cores) while every report says `completed`. Only the
   received-audio check (`loadlab audio analyze`) shows it.
+
+## Real-agent runs, 2026-11-21 (Vapi "Marlo-vapi", LiveKit "pranav loan agent"; parity builds: single `8606b2b`, three services `6187bf7`)
+
+- **Three services refuse dispatches in a concurrent burst.** 4 Vapi calls triggered at once on 3 cores: the three
+  workers spawned job processes together (SUT at 5.2 cores for a moment), crossed livekit-agents' default
+  `load_threshold` (0.7, `start` mode; the subsystems repo never sets it, so production behaves the same), and
+  livekit-server logged "not dispatching agent job since no worker is available". The backend does not retry, so
+  3 of 4 items failed (`peers_timeout`, "bridge never joined", room closed without a report). The single service took
+  the same 4-call burst with all 4 completed. The 4 LiveKit calls a few minutes later (warm workers) all completed.
+  Not yet reproduced; re-run before quoting a rate.
+- **The backend's audio step queues under concurrency on the single service.** Raw legs -> MP3 -> denoise costs about
+  one core for ~45-55 s per 2-minute call; 4 Vapi calls finished processing 3.5 min after they ended, 4 LiveKit calls
+  6.4 min after.
+- **LiveKit agents cost far more CPU than Vapi on both systems** (WebRTC to LiveKit Cloud: Opus both ways, plus both
+  tracks decoded for the recording). 4 concurrent LiveKit calls: single ~2.75 of 3 cores, three services ~4.65.
+- **The loan agent's own telemetry now goes to the local backend** (`voice-ai-eval/voice-agent/.env`, backup
+  `.env.bak-loadlab-*`), so backend CPU in LiveKit runs includes ingesting its traces and audio: not comparable
+  between runs until that is controlled.
