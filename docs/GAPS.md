@@ -79,3 +79,10 @@ To close it, Deepgram STT first (most likely in production):
   to identify the read-write layer ID"). The isolated env reads cgroup v2 itself (`loadlab resources`). The staging
   compose files still use cAdvisor (now 0.53.0): check `docker info` on those hosts (`driver-type
   io.containerd.snapshotter.v1` means it will not work) and use `loadlab resources sample` there if so.
+- **The backend does not limit calls in flight** (combat-ai-core `develop`, three services). `VOICE_SIM_RUN_CONCURRENCY`
+  is the concurrency of the dispatch queue (`voice-sim-dispatch.worker.ts`): a dispatch job ends once the room and the
+  three agent dispatches exist, so every item of a run starts within seconds, whatever the setting. A run of 40 items
+  put 40 calls on the workers at once; nva's job processes were then killed for memory (3 GiB container limit) and
+  items failed as "nva was shut down before the call finished". The old single-service path also started all items at
+  once, but its worker answers 503 at `MAX_CONCURRENT_SESSIONS`. To run N at a time from the UI today, use datasets of
+  N items and trigger them one after another.
