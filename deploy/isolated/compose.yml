@@ -95,7 +95,8 @@ services:
       iso: { ipv4_address: 172.30.0.20 }
     command: ["aut", "--corpus", "/corpus", "--profiles", "/app/profiles/aut.yaml", "--port", "8765",
               "--records", "/app/out/aut-calls.jsonl"]
-    environment: { PORT: "8765" }
+    # Saves the persona audio each call receives (for `loadlab audio analyze`); isolated.sh moves it into each run.
+    environment: { PORT: "8765", LOADLAB_SAVE_AUDIO: /app/out/audio }
 
   fake-openai:
     <<: *loadlab

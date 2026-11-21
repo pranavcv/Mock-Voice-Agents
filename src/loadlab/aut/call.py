@@ -24,6 +24,7 @@ from aiohttp import WSMsgType, web
 
 from loadlab.audio import duration_s
 from loadlab.aut import events as ev
+from loadlab.aut.capture import UplinkCapture
 from loadlab.aut.pacer import Downlink, PlaybackResult
 from loadlab.aut.profiles import AutProfile, EventLevel, Silence
 from loadlab.corpus import Bucket, Clip, Corpus, Role, pcm_key
@@ -90,6 +91,7 @@ class AutCall:
         *,
         abort: Callable[[], None] | None = None,
         clock: Monotonic = time.monotonic,
+        capture: UplinkCapture | None = None,
     ) -> None:
         self._ws = ws
         self._p = profile
@@ -98,6 +100,7 @@ class AutCall:
         self._rng = random.Random(record.seed)
         self._abort = abort
         self._clock = clock
+        self._capture = capture
         self._lock = asyncio.Lock()
         self._rate = profile.sample_rate
         self._pcm = pcm_key(profile.sample_rate)
@@ -163,6 +166,8 @@ class AutCall:
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(self._ws.close(), timeout=4)
             self._rec.ended_at = time.time()
+            if self._capture is not None:
+                self._capture.close()
 
     def _chaos_tasks(self) -> list[Any]:
         chaos = self._p.chaos
@@ -230,6 +235,8 @@ class AutCall:
                 AUT_UPLINK_GAPS_OVER_100MS.inc()
             rec.uplink_max_gap_ms = max(rec.uplink_max_gap_ms, gap * 1000.0)
         self._last_frame_at = now
+        if self._capture is not None:
+            self._capture.write(now, data)
         rec.uplink_frames += 1
         rec.uplink_bytes += len(data)
         AUT_UPLINK_BYTES.inc(len(data))

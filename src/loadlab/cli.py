@@ -22,7 +22,7 @@ def _env(name: str) -> str:
 def cmd_aut(a: argparse.Namespace) -> None:
     from loadlab.aut.server import serve
 
-    serve(a.corpus, a.profiles, a.host, a.port, a.records)
+    serve(a.corpus, a.profiles, a.host, a.port, a.records, a.save_audio)
 
 
 def cmd_providers(a: argparse.Namespace) -> None:
@@ -153,6 +153,13 @@ def cmd_resources(a: argparse.Namespace) -> None:
         print(json.dumps(resources.summarize(a.out, a.sut.split(",")), indent=2))
 
 
+def cmd_audio(a: argparse.Namespace) -> None:
+    from loadlab.audio_check import analyze
+
+    result = analyze(a.dir, a.buffer_ms / 1000.0, write_wav=not a.no_wav)
+    print(json.dumps(result["summary"], indent=2))
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="loadlab", description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -163,6 +170,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--host", default="0.0.0.0")
     s.add_argument("--port", type=int, default=8765)
     s.add_argument("--records", type=Path, default=Path("out/aut-calls.jsonl"), help="one JSON line per call")
+    s.add_argument(
+        "--save-audio",
+        type=Path,
+        default=Path(os.environ["LOADLAB_SAVE_AUDIO"]) if os.environ.get("LOADLAB_SAVE_AUDIO") else None,
+        help="save the persona audio each call receives, with arrival times, here (env LOADLAB_SAVE_AUDIO)",
+    )
     s.set_defaults(func=cmd_aut)
 
     s = sub.add_parser("providers", help="fake OpenAI-compatible STT / LLM / TTS")
@@ -199,6 +212,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--sut", default="nva,bridge,recorder,single", help="services counted as the system under test"
     )
     s.set_defaults(func=cmd_resources)
+
+    s = sub.add_parser("audio", help="find dropouts in the persona audio the mock saved (--save-audio)")
+    s.add_argument("action", choices=["analyze"])
+    s.add_argument("--dir", type=Path, required=True, help="directory with <session>.pcm/.arrivals/.json")
+    s.add_argument("--buffer-ms", type=float, default=60.0, help="the simulated listener's playout buffer")
+    s.add_argument("--no-wav", action="store_true", help="do not write the playout WAVs")
+    s.set_defaults(func=cmd_audio)
 
     s = sub.add_parser("drive", help="play the backend: start calls in steps of concurrency")
     s.add_argument(

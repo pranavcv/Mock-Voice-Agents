@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import random
+import time
 import uuid
 from pathlib import Path
 from typing import IO
@@ -21,6 +22,7 @@ from typing import IO
 from aiohttp import web
 
 from loadlab.aut.call import AutCall, CallRecord
+from loadlab.aut.capture import UplinkCapture
 from loadlab.aut.profiles import ProfileBook, ProfileError
 from loadlab.corpus import Corpus, Role, pcm_key
 from loadlab.metrics import AUT_ACTIVE, AUT_CALLS, AUT_HANDSHAKES, add_common_routes
@@ -54,6 +56,7 @@ class RecordSink:
 
 
 RECORDS = web.AppKey("records", RecordSink)
+SAVE_AUDIO = web.AppKey("save_audio", Path)
 
 
 def _authorized(request: web.Request, token: str) -> bool:
@@ -109,8 +112,12 @@ async def handle(request: web.Request) -> web.StreamResponse:
 
     gauge = AUT_ACTIVE.labels(profile.name)
     gauge.inc()
+    capture = None
+    save_dir = app.get(SAVE_AUDIO)
+    if save_dir is not None:
+        capture = UplinkCapture(save_dir, record.session_id, profile.sample_rate, time.monotonic())
     try:
-        await AutCall(ws, profile, app[CORPUS], record, abort=abort).run()
+        await AutCall(ws, profile, app[CORPUS], record, abort=abort, capture=capture).run()
     finally:
         gauge.dec()
         AUT_CALLS.labels(profile.name, record.end).inc()
@@ -126,8 +133,12 @@ async def handle(request: web.Request) -> web.StreamResponse:
     return ws
 
 
-def build_app(corpus: Corpus, profiles: ProfileBook, records: RecordSink, token: str) -> web.Application:
+def build_app(
+    corpus: Corpus, profiles: ProfileBook, records: RecordSink, token: str, save_audio: Path | None = None
+) -> web.Application:
     app = web.Application()
+    if save_audio is not None:
+        app[SAVE_AUDIO] = save_audio
     app[CORPUS] = corpus
     app[PROFILES] = profiles
     app[RECORDS] = records
@@ -151,7 +162,14 @@ def load_corpus(root: Path, profiles: ProfileBook) -> Corpus:
     return Corpus.load(root, {Role.AUT: [pcm_key(r) for r in RATES], Role.PERSONA: []})
 
 
-def serve(corpus_dir: Path, profiles_path: Path | None, host: str, port: int, records: Path | None) -> None:
+def serve(
+    corpus_dir: Path,
+    profiles_path: Path | None,
+    host: str,
+    port: int,
+    records: Path | None,
+    save_audio: Path | None = None,
+) -> None:
     profiles = ProfileBook.from_yaml(profiles_path) if profiles_path else ProfileBook({})
     corpus = load_corpus(corpus_dir, profiles)
     log.info(
@@ -161,5 +179,9 @@ def serve(corpus_dir: Path, profiles_path: Path | None, host: str, port: int, re
         len(corpus.clips(Role.AUT)),
         sorted(profiles.profiles),
     )
-    app = build_app(corpus, profiles, RecordSink(records), os.environ.get("LOADLAB_AUT_TOKEN", ""))
+    if save_audio is not None:
+        log.info("saving received persona audio to %s", save_audio)
+    app = build_app(
+        corpus, profiles, RecordSink(records), os.environ.get("LOADLAB_AUT_TOKEN", ""), save_audio
+    )
     web.run_app(app, host=host, port=port, print=None, access_log=None, loop=new_loop())

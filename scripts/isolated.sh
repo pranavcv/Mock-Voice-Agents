@@ -215,6 +215,24 @@ cmd_status() {
     "$(git -C "$SINGLE_DIR" rev-parse --abbrev-ref HEAD)" "$SINGLE_REV" "$LOADLAB_REV"
 }
 
+collect_audio() {  # out: move the saved audio of this run's calls into <out>/audio and analyze it
+  local out="$1"
+  [[ -s "$out/aut-calls.jsonl" ]] || return 0
+  mkdir -p "$out/audio"
+  python3 -I - "$out/aut-calls.jsonl" "$RUN_DIR/audio" "$out/audio" <<'PY'
+import json, shutil, sys
+from pathlib import Path
+records, src, dst = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+for line in records.read_text().splitlines():
+    sid = json.loads(line)["session_id"]
+    for ext in (".pcm", ".arrivals", ".json"):
+        f = src / f"{sid}{ext}"
+        if f.exists():
+            shutil.move(str(f), dst / f.name)
+PY
+  (cd "$ROOT" && env -u VIRTUAL_ENV uv run -q loadlab audio analyze --dir "$out/audio" >/dev/null) || true
+}
+
 write_manifest() {  # out, system, label, args...: what was tested, next to the results
   local out="$1" system="$2" label="$3"; shift 3
   python3 -I - "$out/manifest.json" "$system" "$label" "$(mode)" "$SUT_CPUS" "$INFRA_CPUS" "$SUT_MEM_TOTAL" \
@@ -261,6 +279,7 @@ cmd_record() {  # start <label> | stop: resources and the mock's records while s
       kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
       rm -f "$STATE_DIR/recording"
       tail -n +$(( start + 1 )) "$RUN_DIR/aut-calls.jsonl" > "$out/aut-calls.jsonl" 2>/dev/null || true
+      collect_audio "$out"
       (cd "$ROOT" && env -u VIRTUAL_ENV uv run -q loadlab resources summarize --out "$out" >/dev/null) || true
       say "recorded" "$out ($(wc -l < "$out/aut-calls.jsonl") calls seen by the mock)" ;;
     *) die "record start <label> | record stop" ;;
@@ -300,6 +319,7 @@ cmd_drive() {
   sleep 6; kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true
   (cd "$ROOT" && env -u VIRTUAL_ENV uv run -q loadlab resources summarize --out "$out" >/dev/null) || true
   tail -n +$(( aut_start + 1 )) "$RUN_DIR/aut-calls.jsonl" > "$out/aut-calls.jsonl" 2>/dev/null || true
+  collect_audio "$out"
   if [[ "$system" == multi ]]; then
     (cd "$ROOT" && env -u VIRTUAL_ENV S3_ENDPOINT_URL=http://127.0.0.1:19000 AWS_ACCESS_KEY_ID=loadlab \
       AWS_SECRET_ACCESS_KEY="$MINIO_PASSWORD" AWS_DEFAULT_REGION=us-east-1 LIVEKIT_API_KEY=loadlab \
@@ -307,7 +327,7 @@ cmd_drive() {
   else
     (cd "$ROOT" && env -u VIRTUAL_ENV uv run loadlab verify --out "$out" --aut-records "$out/aut-calls.jsonl") >/dev/null || true
   fi
-  say "done" "$out (calls.jsonl, summary.json, verify.json, resources.json, aut-calls.jsonl, manifest.json)"
+  say "done" "$out (calls.jsonl, summary.json, verify.json, resources.json, audio.json + audio/, aut-calls.jsonl, manifest.json)"
   return "$rc"
 }
 
