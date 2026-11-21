@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import csv
+import dataclasses
 import json
 import logging
 import os
@@ -98,6 +99,10 @@ class DriveConfig:
     sink_port: int = 8090
     grafana_url: str | None = None
     label: str = "loadlab"
+    #: Stop launching after this many calls (then drain), e.g. to run a dataset's worth of calls once.
+    max_calls: int | None = None
+    #: Call configs (`nva` blocks) used in turn instead of `spec.nva`, e.g. one per dataset scenario.
+    variants: list[dict[str, Any]] | None = None
     system: str = "multi"  # multi (three services over LiveKit) | single (POST /simulations)
     worker_url: str | None = None
     callback_base: str = "http://host.docker.internal:8090"
@@ -203,6 +208,10 @@ class Driver:
     ) -> None:
         run_id = new_run_id()
         row = CallRow(run_id=run_id, step=self._step, target=self._target, launched_at=time.time())
+        # Several call configs (a dataset's scenarios) are used in turn, the same order on every run.
+        spec = self.cfg.spec
+        if self.cfg.variants:
+            spec = dataclasses.replace(spec, nva=self.cfg.variants[len(self.rows) % len(self.cfg.variants)])
         self.rows[run_id] = row
         self._active[run_id] = asyncio.Event()
         try:
@@ -212,7 +221,7 @@ class Driver:
                 dispatched: Dispatched = await dispatch_single(
                     http,
                     self.cfg.worker_url,
-                    self.cfg.spec,
+                    spec,
                     self._enc_key,
                     run_id,
                     self.cfg.callback_base,
@@ -220,7 +229,7 @@ class Driver:
                 )
             else:
                 assert lk is not None and rds is not None
-                dispatched = await dispatch_call(lk, rds, self.cfg.spec, self._enc_key, run_id)
+                dispatched = await dispatch_call(lk, rds, spec, self._enc_key, run_id)
             self._tokens[run_id] = dispatched.callback_token
         except Rejected as exc:
             log.warning("dispatch rejected for %s: %s (Retry-After %s)", run_id, exc, exc.retry_after)
@@ -316,6 +325,8 @@ class Driver:
                         await self._annotate(http, f"{cfg.label} step {i}: {target} concurrent")
                         end = time.monotonic() + hold_s
                         while time.monotonic() < end:
+                            if cfg.max_calls is not None and len(self.rows) >= cfg.max_calls:
+                                break
                             if len(self._active) < target:
                                 await self._launch(lk, rds, http)
                                 await asyncio.sleep(1.0 / cfg.launch_rate)

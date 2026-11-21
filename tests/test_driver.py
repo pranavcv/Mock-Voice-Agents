@@ -260,3 +260,56 @@ async def test_driver_runs_the_single_service_through_its_callback(tmp_path: Pat
     rows = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
     assert all(r["ended_reason"] == "max_duration" and r["audio_complete"] is True for r in rows)
     assert all(r["audio_chunks"] == 3 and r["audio_bytes"] == 3 * 640 for r in rows)
+
+
+async def test_driver_stops_at_max_calls_and_uses_the_configs_in_turn(tmp_path: Path) -> None:
+    import asyncio
+
+    from aiohttp import web
+
+    from loadlab.driver.run import DriveConfig, Driver
+
+    scenarios: list[str] = []
+    tasks: set[asyncio.Task[None]] = set()
+
+    async def call(body: dict[str, Any]) -> None:
+        headers = {"Authorization": f"Bearer {body['callback']['token']}"}
+        report = {
+            "status": "completed",
+            "endReason": "max_duration",
+            "metrics": {"turns": 1, "durationMs": 1},
+        }
+        async with ClientSession() as http:
+            await http.post(body["callback"]["url"], json=report, headers=headers)
+
+    async def simulations(request: web.Request) -> web.Response:
+        body = await request.json()
+        scenarios.append(body["scenario"]["text"])
+        task = asyncio.create_task(call(body))
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        return web.json_response({"accepted": True}, status=202)
+
+    app = web.Application()
+    app.router.add_post("/simulations", simulations)
+    base = default_nva("http://fake/v1")
+    variants = [{**base, "scenario": {"text": f"scenario {i}"}} for i in range(2)]
+    sink_port = _free_port()
+    async with TestServer(app) as worker:
+        cfg = DriveConfig(
+            spec=CallSpec(aut_url="ws://aut/ws", nva=variants[0]),
+            schedule=[(2, 5.0)],
+            out=tmp_path,
+            launch_rate=50.0,
+            sink_host="127.0.0.1",
+            sink_port=sink_port,
+            system="single",
+            worker_url=str(worker.make_url("")),
+            callback_base=f"http://127.0.0.1:{sink_port}",
+            max_calls=3,
+            variants=variants,
+        )
+        summary = await Driver(cfg, None, None, None, "redis://unused", KEY).run()
+
+    assert summary["overall"]["calls"] == 3
+    assert scenarios == ["scenario 0", "scenario 1", "scenario 0"]

@@ -59,8 +59,11 @@ def cmd_drive(a: argparse.Namespace) -> None:
     from loadlab.driver.backend import CallSpec, default_nva, with_overrides
     from loadlab.driver.run import DriveConfig, Driver, parse_schedule
 
-    nva = json.loads(a.nva_config.read_text()) if a.nva_config else default_nva(a.provider_url)
-    nva = with_overrides(nva, max_duration_s=a.max_duration, max_turns=a.max_turns)
+    loaded = json.loads(a.nva_config.read_text()) if a.nva_config else default_nva(a.provider_url)
+    # A list is several call configs (e.g. a dataset's scenarios), used in turn.
+    configs = loaded if isinstance(loaded, list) else [loaded]
+    configs = [with_overrides(c, max_duration_s=a.max_duration, max_turns=a.max_turns) for c in configs]
+    nva = configs[0]
     schedule = parse_schedule(a.steps, a.hold, a.spike)
     launch_rate = a.spike / a.spike_window if a.spike else a.launch_rate
     cfg = DriveConfig(
@@ -75,6 +78,8 @@ def cmd_drive(a: argparse.Namespace) -> None:
         grafana_url=a.grafana_url,
         label=a.label,
         system=a.system,
+        max_calls=a.max_calls,
+        variants=configs if len(configs) > 1 else None,
         worker_url=a.worker_url,
         callback_base=a.callback_base or f"http://host.docker.internal:{a.sink_port}",
     )
@@ -209,8 +214,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--provider-url", default="http://127.0.0.1:8766/v1", help="fake providers base URL for nva"
     )
     s.add_argument(
-        "--nva-config", type=Path, help="JSON for the room metadata's `nva` block (replaces the default)"
+        "--nva-config",
+        type=Path,
+        help="JSON for the room metadata's `nva` block (replaces the default); a list is used in turn, one per call",
     )
+    s.add_argument("--max-calls", type=int, help="stop launching after this many calls, then drain")
     s.add_argument("--steps", help="concurrency targets, e.g. 1,5,10,20")
     s.add_argument("--hold", type=float, default=600.0, help="seconds per step")
     s.add_argument("--spike", type=int, help="go from 0 to N calls within --spike-window")

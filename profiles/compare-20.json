@@ -1,0 +1,906 @@
+[
+ {
+  "scenario": {
+   "text": "You ordered a pair of headphones ten days ago and they have not arrived. Call support to find out where the order is.",
+   "goal": "Get an expected delivery date."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "A blender you bought arrived broken. Call to ask for a refund rather than a replacement.",
+   "goal": "Get the refund started."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "You moved last week. Call to change the delivery address on an order that has not shipped yet.",
+   "goal": "Confirm the new address is on the order."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call a restaurant to book a table for four this Saturday at 8 pm.",
+   "goal": "Get a confirmed booking."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  },
+  "backgroundNoise": {
+   "clip": "coffee_shop",
+   "level": 0.3
+  }
+ },
+ {
+  "scenario": {
+   "text": "You want to cancel your streaming subscription before the next billing date.",
+   "goal": "Get the cancellation confirmed."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "Your last phone bill charged you twice for the same month. Call to get it corrected.",
+   "goal": "Get the double charge reversed."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call a clinic to book a check-up with your doctor some time next week, mornings only.",
+   "goal": "Get an appointment slot."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  },
+  "backgroundNoise": {
+   "clip": "office_ambience",
+   "level": 0.3
+  }
+ },
+ {
+  "scenario": {
+   "text": "You lost your debit card this morning. Call your bank to block it and order a new one.",
+   "goal": "Card blocked and replacement ordered."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call the airline to move your flight from Tuesday to Thursday, same time if possible.",
+   "goal": "Flight rebooked to Thursday."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "Your home internet has been down since last night. Call your provider to report it.",
+   "goal": "Get a repair ticket and a time estimate."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  },
+  "backgroundNoise": {
+   "clip": "keyboard_typing",
+   "level": 0.3
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call a hotel to book a double room for two nights starting next Friday.",
+   "goal": "Room booked with a confirmation number."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "Your washing machine stopped working after eight months. Call to make a warranty claim.",
+   "goal": "Get a technician visit booked."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "You are locked out of your online banking. Call to get your password reset.",
+   "goal": "Regain access to the account."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  },
+  "backgroundNoise": {
+   "clip": "city_ambience",
+   "level": 0.3
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call the grocery store to move tomorrow's delivery to the evening slot.",
+   "goal": "Delivery moved to the evening."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call your gym to freeze your membership for two months while you travel.",
+   "goal": "Membership frozen."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call the garage to book your car in for its annual service and ask for a courtesy car.",
+   "goal": "Service booked, courtesy car answered."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  },
+  "backgroundNoise": {
+   "clip": "road_noise",
+   "level": 0.3
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call an insurer to get a quote for home contents insurance for a two-bedroom flat.",
+   "goal": "Get a monthly price."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "You bought a jacket online that does not fit. Call to arrange a return and pickup.",
+   "goal": "Return pickup scheduled."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call your mobile operator to upgrade to a plan with more data, without changing your number.",
+   "goal": "Plan upgraded."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  },
+  "backgroundNoise": {
+   "clip": "crowded_room",
+   "level": 0.3
+  }
+ },
+ {
+  "scenario": {
+   "text": "Call the box office to buy two tickets for Sunday's concert, aisle seats if possible.",
+   "goal": "Tickets purchased."
+  },
+  "persona": {
+   "name": "Mock guy1",
+   "gender": "female",
+   "description": "mocker",
+   "behaviourInstructions": "Matter of fact, no strong emotion.",
+   "language": "en",
+   "speech": {
+    "pace": "normal",
+    "clarity": "clear",
+    "personality": "neutral",
+    "disfluencies": true,
+    "responseTiming": "normal"
+   }
+  },
+  "limits": {
+   "maxTurns": 20,
+   "maxDurationSeconds": 120,
+   "silenceTimeoutMs": 20000,
+   "firstSpeaker": "auto"
+  },
+  "pipeline": {
+   "stt": {
+    "provider": "openai",
+    "model": "whisper-1",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "llm": {
+    "provider": "openai",
+    "model": "gpt-4o-mini",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   },
+   "tts": {
+    "provider": "openai",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "baseUrl": "http://172.30.0.21:8766/v1"
+   }
+  }
+ }
+]
