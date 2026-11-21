@@ -3,6 +3,7 @@
 #   scripts/backend.sh single   # ../combat-ai-core-single (loadlab-single-service): dispatches the single service
 #   scripts/backend.sh multi    # ../combat-ai-core (develop): dispatches the three services
 #   scripts/backend.sh stop
+# The whole subshell is redirected, so no process keeps the caller's stdout open (a pipe into `tail` would hang).
 # Each start writes .isolated/backend-<which>-<UTC timestamp>.log (nothing is overwritten) and waits for :3002.
 # Pair with `scripts/isolated.sh up single|multi --backend`.
 set -euo pipefail
@@ -26,9 +27,9 @@ start() {
   case "$which" in
     single) dir="$NETRA/combat-ai-core-single"
             (cd "$dir" && API_BASE_URL=http://host.docker.internal:3002 VOICE_SIM_WORKER_BASE_URL=http://localhost:18080 \
-               setsid nohup npm run start:dev >"$log" 2>&1 </dev/null &) ;;
+               exec setsid nohup npm run start:dev) >"$log" 2>&1 </dev/null & disown ;;
     multi)  dir="$NETRA/combat-ai-core"
-            (cd "$dir" && setsid nohup npm run start:dev >"$log" 2>&1 </dev/null &) ;;
+            (cd "$dir" && exec setsid nohup npm run start:dev) >"$log" 2>&1 </dev/null & disown ;;
     *) echo "usage: $0 single|multi|stop" >&2; exit 2 ;;
   esac
   echo "starting $which backend from $dir ($(git -C "$dir" rev-parse --short HEAD)), log $log"
