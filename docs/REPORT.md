@@ -158,6 +158,30 @@ after 40 calls; the three services' finished about 2 minutes after the last of 2
 - **Open:** the evaluation step stays "Pending" and the item gets no `trace_id`: the backend finds "no turns" for
   the item (section 5).
 
+### 3.5 Stutter: dropouts in the audio the agent hears (driver, one wave of N calls, no background noise)
+
+The mock saves the persona audio it receives; `loadlab audio analyze` rebuilds what a listener with a 60 ms buffer
+hears and counts dropouts **inside speech** (speech on both sides): late audio (the buffer ran dry) and digital
+silence inside speech (audio the sender lost). Pauses between sentences and turns are not counted. Single service
+`e404e3b`, three services `0fdc288`; 90 s calls.
+
+| Calls at once | System | Healthy | Calls with dropouts | Dropouts per minute of speech | Longest |
+| --- | --- | --- | --- | --- | --- |
+| 4 | Three services | 4/4 | 0/4 | 0 | - |
+| 10 | Three services | 10/10 | 0/10 | 0 | - |
+| 20 | Three services | 20/20 | **18/18 with audio** | **64** (233: 221 silent, 12 late) | **13.2 s** |
+| 4 | Single | 3/4 | 0/4 | 0 | - |
+| 20 | Single | 18/20 | 0/20 | 0 | - |
+| 40 | Single | 40/40 | 2/40 | 0.18 | 3.8 ms |
+
+- **The three services stutter badly at 20 calls on 3 cores**, while every call still reports `completed`: the
+  persona's speech has holes of 20 ms to 13 s (most 50-300 ms) of digital silence, i.e. audio lost while nva or the
+  bridge was starved. Status alone does not show it. Clean at 4 and 10.
+- **The single service's ~300 ms gaps all fall between utterances**, not inside speech (about 40 underruns per call,
+  none flanked by speech): it stops sending only when the persona is quiet. No audible stutter up to 40 calls.
+- Unhealthy single-service calls (1 at 4, 2 at 20) ended as `silence` (the shared silence-during-monologue bug), not
+  from audio problems.
+
 ---
 
 ## 4. Findings
