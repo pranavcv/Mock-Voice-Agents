@@ -11,6 +11,7 @@ pub/sub live listen, the bridge's standard events and in-call S3 WAV recording a
 `../combat-ai-core-queue`), and tested end to end with the mocks: see [QUEUE-RUNTIME.md](QUEUE-RUNTIME.md). The
 machine state below is from before; now the backend on :3002 is `scripts/backend.sh queue` and the isolated env is
 in backend mode with the single image `loadlab-sut/single:f84d7d125a` (`SINGLE_DIR=../netra-voice-agent-queue`).
+**Stopped 2026-11-22 evening** for a shutdown: backend off, isolated env `down --all` (volumes kept). To resume: `scripts/backend.sh queue`, then `SINGLE_DIR=../netra-voice-agent-queue scripts/isolated.sh up single --backend`.
 
 ---
 
