@@ -1,34 +1,14 @@
-<section id="livekit">
-<p class="eyebrow">LiveKit Cloud</p>
-<h2>Every call vs only the calls someone listens to</h2>
-<div class="cols">
-<div class="card multi reveal" style="--i:0">
-<p class="tag multi">Three services</p>
-<h3>LiveKit on every call</h3>
-<ul>
-<li>nva, bridge and recorder each join the room: 3 connections per call</li>
-<li>3 WebRTC minutes per call-minute, plus ~1 MB of transfer</li>
-<li>Plan size follows call volume and peak concurrency</li>
-</ul>
-</div>
-<div class="card single reveal" style="--i:1">
-<p class="tag single">Single service</p>
-<h3>LiveKit only for live listening</h3>
-<ul>
-<li>A call joins a LiveKit room only when someone opens it live</li>
-<li>All other calls never touch LiveKit</li>
-<li>Plan size follows how many people listen, not call volume</li>
-</ul>
-</div>
-</div>
-<table class="reveal" style="--i:2;font-size:26px;">
-<tr><th style="width:34%">Monthly load (custom websocket / Vapi agents)</th><th style="width:33%">Three services</th><th style="width:33%">Single</th></tr>
-<tr><td>Peak 20 calls, 100k call-minutes</td><td>Ship: $50 + $75 overage = <b>$125</b></td><td>Build ($0) or Ship ($50)</td></tr>
-<tr><td>Peak 100, 500k call-minutes</td><td>Scale: <b>$500</b> (1.5M minutes)</td><td>Build ($0) or Ship ($50)</td></tr>
-<tr><td>Peak 500, 2M call-minutes</td><td>Scale: $500 + $1,800 = <b>$2,300</b></td><td>Build ($0) or Ship ($50)</td></tr>
-<tr><td>Peak 2,000 calls</td><td><b>Enterprise</b> (Scale caps at 5,000 connections, ~1,666 calls)</td><td>Build ($0) or Ship ($50)</td></tr>
+<section id="livekit" class="alt">
+<p class="eyebrow">LiveKit Cloud pricing</p>
+<h2>Monthly LiveKit bill as volume grows</h2>
+<table class="grid reveal" style="--i:0;font-size:30px;">
+<tr><th style="width:34%">Monthly load</th><th class="multi" style="width:38%">Three services</th><th class="single" style="width:28%">Single</th></tr>
+<tr><td>Peak 20 calls<span class="sub">100k call-minutes</span></td><td><span class="num">$125</span><span class="sub">Ship: $50 + 150k extra minutes</span></td><td><span class="num">$0–50</span><span class="sub">Build or Ship</span></td></tr>
+<tr><td>Peak 100 calls<span class="sub">500k call-minutes</span></td><td><span class="num">$500</span><span class="sub">Scale: 1.5M minutes included</span></td><td><span class="num">$0–50</span><span class="sub">Build or Ship</span></td></tr>
+<tr><td>Peak 500 calls<span class="sub">2M call-minutes</span></td><td><span class="num">$2,300</span><span class="sub">Scale: $500 + 4.5M × $0.0004</span></td><td><span class="num">$0–50</span><span class="sub">Build or Ship</span></td></tr>
+<tr><td>Peak 2,000 calls</td><td><span class="num">Enterprise</span><span class="sub">6,000 connections, over Scale’s 5,000</span></td><td><span class="num">$0–50</span><span class="sub">Build or Ship</span></td></tr>
 </table>
-<p class="note">Plans: Build $0 (5,000 min, 100 connections, hard cap) · Ship $50 (150k min, then $0.0005; 1,000 connections) · Scale $500 (1.5M min, then $0.0004; 5,000 connections). Single: each listened call is 2 connections (call + listener); Build covers ~40 listening hours a month.</p>
-<p class="footer">livekit.com/pricing, read 2026-11-22 (docs/COST-SOURCES.md). Self-hosted workers assumed billed as connections, not agent sessions: confirm with LiveKit</p>
-<aside>This is the biggest structural cost difference. The three services put every call through a LiveKit room with three participants, so the LiveKit bill and plan tier grow with call volume and concurrency: from a hundred dollars a month at small scale to Enterprise beyond about sixteen hundred concurrent calls. The single service talks to the agent directly and joins LiveKit only when a person opens a call to listen live, which is a handful of calls at a time. That fits the free Build plan or the fifty-dollar Ship plan, whatever the call volume. LiveKit agents under test are the same in both: they run in the customer's LiveKit project.</aside>
+<p class="note">Custom websocket and Vapi agents. Single: depends only on live listening; Build covers ~40 listening hours a month. LiveKit agents under test run in the customer’s LiveKit in both designs.</p>
+<p class="footer">Assumes self-hosted workers bill as connections, not agent sessions: confirm with LiveKit</p>
+<aside>Putting numbers on it. The three services' LiveKit bill follows call volume and peak concurrency: about a hundred and twenty-five dollars a month at small scale, five hundred at a hundred concurrent calls, over two thousand at five hundred, and an Enterprise contract beyond about sixteen hundred concurrent calls. The single service stays on the free or fifty-dollar plan at any volume, because it only uses LiveKit when someone listens live.</aside>
 </section>
