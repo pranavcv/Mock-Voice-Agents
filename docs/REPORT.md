@@ -9,8 +9,9 @@ in [CONTEXT.md](CONTEXT.md); every caveat is in [GAPS.md](GAPS.md).
 ## Summary
 
 **Recommendation: go forward with the single service.** It does the same job with about a quarter of the CPU and a
-third of the memory per call, carries about 4x as many calls before the audio degrades, needs no LiveKit for
-custom websocket and Vapi agents, and has none of the dispatch failures the three services show under bursts.
+third of the memory per call, carries about 4x as many calls before the audio degrades, needs LiveKit only for
+calls someone listens to live (a free or $50 plan at any volume, against $125 to Enterprise for the three
+services), and has none of the dispatch failures the three services show under bursts.
 
 | On 3 CPU cores / 6 GiB, same scenarios | Three services | Single service |
 | --- | --- | --- |
@@ -21,7 +22,7 @@ custom websocket and Vapi agents, and has none of the dispatch failures the thre
 | CPU-s per call-minute: service(s) / backend / LiveKit (mock, through the product) | ~25 / 8-12 / 1.5 → **~36** | ~5.5 / 9.5-12 / - → **~16** |
 | 4 calls triggered at once (product path) | **9 of 16 calls failed** (LiveKit refused dispatch) | 0 failures (in every burst, 4 to 20) |
 | 30-minute soak at ~70% of the clean limit | 7 at once, 135 calls, stable, no leak | 28 at once, 532 calls, stable, no leak |
-| Needs LiveKit for custom websocket / Vapi agents | Yes (3 connections per call) | No |
+| LiveKit for custom websocket / Vapi agents | Every call (3 connections per call); plan grows with volume | Only calls someone listens to live; Build/Ship plan at any volume |
 
 What favours the three services: the current backend (`develop`) dispatches them today; crash isolation per service;
 a LiveKit-native media path. None of this outweighs the measured cost and reliability gap; the backend dispatch path
@@ -181,7 +182,7 @@ $0.0425 per vCPU-hour (AWS c6i on-demand; use your own rate), running 24/7:
 Memory follows the same direction (180 vs 64 MiB per call, plus 1.4 vs 0.3 GiB idle per node). Autoscaling lowers
 both bills but not the ratio. The backend's audio work is about the same for both (section 3.3).
 
-### 4.2 LiveKit Cloud (three services only, for custom websocket and Vapi agents)
+### 4.2 LiveKit Cloud (every call for the three services; live listening only for the single service)
 
 From livekit.com/pricing (read 2026-11-22; sources and quotes in [COST-SOURCES.md](COST-SOURCES.md)):
 
@@ -203,8 +204,20 @@ From livekit.com/pricing (read 2026-11-22; sources and quotes in [COST-SOURCES.m
   per 10 calls here).
 - If the agent under test is a LiveKit agent, both systems join the customer's LiveKit project: that bill is not ours
   in either design.
-- Single service: no LiveKit. It sends both raw 16 kHz legs to the backend (~64 KB/s per call, ~50 Mbit/s at 100
-  calls) for the recording.
+- Single service: LiveKit only for live listening. A call joins the platform's LiveKit room only when someone opens
+  it live (`POST /simulations/{id}/listen`); every other call never touches LiveKit. Each listened call is 2
+  connections (the call + the listener), so the plan follows the number of people listening, not call volume: Build
+  (free, 5,000 minutes = ~40 listening hours a month, 100 connections) or Ship ($50). It sends both raw 16 kHz legs to
+  the backend (~64 KB/s per call, ~50 Mbit/s at 100 calls) for the recording.
+
+Monthly LiveKit Cloud bill (custom websocket / Vapi agents; ~1 MB transfer per call-minute stays within allowances):
+
+| Load | Three services | Single |
+| --- | --- | --- |
+| Peak 20 calls, 100k call-minutes | Ship: $50 + $75 = **$125** | Build $0 or Ship $50 |
+| Peak 100, 500k call-minutes | Scale: **$500** (1.5M minutes included) | Build $0 or Ship $50 |
+| Peak 500, 2M call-minutes | Scale: $500 + 4.5M x $0.0004 = **$2,300** | Build $0 or Ship $50 |
+| Peak 2,000 calls | **Enterprise** (6,000 connections > Scale's 5,000) | Build $0 or Ship $50 |
 
 ### 4.3 In proportion
 
