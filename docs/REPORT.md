@@ -1,253 +1,253 @@
-# Voice simulation: three services vs single service (interim report, 2026-11-21)
+# Voice simulation: three services vs single service (final report, 2026-11-22)
 
-Interim, not the final recommendation: what each system is, what it can do, how they were tested, every result so
-far, and what is still open. Raw data for every run is under `out/iso/<run>/` (git-ignored); how to reproduce is in
-[CONTEXT.md](CONTEXT.md).
+Which voice-simulation runtime to go forward with: the three services (`netra-voice-subsystems`: nva + bridge +
+recorder in a LiveKit room) or the single service (`netra-voice-agent`: one process per call). Both were brought to
+feature parity first, then measured on the same hardware with the same scenarios. Raw data for every run is under
+`out/iso/<run>/` (git-ignored; index in `out/iso/LEDGER.md` and `out/iso/campaign-night.log`); how to reproduce is
+in [CONTEXT.md](CONTEXT.md); every caveat is in [GAPS.md](GAPS.md).
 
 ## Summary
 
-- **Capacity.** On the same 3 CPU cores and 6 GiB, the three services fail most calls at 20 to 40 calls at once
-  (19 of 40 completed, about 10 healthy), and are already saturated at about 4-6 calls. The single service completed
-  40 of 40 at 40 at once, with persona response p95 4.0 s.
-- **Cost.** Per minute of call, the single service uses about **5x less CPU** than the three services (7.2 against
-  36.7 CPU-seconds), and about **3x less** counting the backend and LiveKit (18 against 52). Memory per extra call is
-  about 64 MiB against about 235 MiB; at idle, 0.32 GiB against 1.36 GiB.
-- **Audio.** Under overload the three services leave holes of 1.5-12 s in the audio the agent hears. The single
-  service leaves holes of up to about 0.3 s whenever the persona pauses (it sends silence only after 300 ms of
-  quiet), at any load; at 40 calls the largest was 0.57 s. Whether these short holes are audible is not yet measured.
-- **Recording cost is not shifted to the backend.** The backend spends about the same per call for both systems
-  (10.6 against 12.7 CPU-seconds per call-minute).
-- **Functionally**, the single service now matches the three services on the custom websocket path (event
-  vocabulary, nva's end-of-call report with transcript and tool calls, metrics, same SDK). The main gaps left are
-  backend-side (section 5).
+**Recommendation: go forward with the single service.** It does the same job with about a quarter of the CPU and a
+third of the memory per call, carries about 4x as many calls before the audio degrades, needs no LiveKit for
+custom websocket and Vapi agents, and has none of the dispatch failures the three services show under bursts.
 
-Caveats on every number: one laptop (6 cores / 12 threads), mocks for providers and the agent, a short call
-(about 96 s), and small samples. Treat ratios as indicative, not as sizing.
-
----
-
-## 1. The systems
-
-### Three services (netra-voice-subsystems, branch `loadlab`, `0fdc288`)
-
-One LiveKit room per call, with three LiveKit agent workers in it:
-
-| Service | Role |
-| --- | --- |
-| `netra-voice-agent` (nva) | The simulated caller: STT, LLM, TTS, VAD; ends the call; sends the end-of-call report |
-| `netra-bridge` | Connects the agent under test (custom websocket, Vapi or LiveKit agent) to the room; maps its events to the standard vocabulary |
-| `netra-recorder` | Mixes both sides into stereo, encodes MP3, uploads to S3 during the call |
-
-- Needs a LiveKit server, Redis (per-run config) and S3.
-- Dispatched by the current backend (`combat-ai-core` `develop`) through LiveKit agent dispatch.
-- 3 OS processes per call (one job process per service), plus warm idle processes in each worker.
-- Branch contents: `develop` `7faf2ac` + standard AUT event vocabulary (`68ecbbe`) + optional `PROMETHEUS_PORT`
-  (`0fdc288`). livekit-agents 1.8.11, Python 3.13.
-
-### Single service (netra-voice-agent, branch `loadlab`, `e404e3b`)
-
-One HTTP worker (`POST /simulations`) that runs the whole call in one OS process per call, forked from a preloaded
-fork server (`feat/livecall`). The agent's websocket connects straight to that process: no LiveKit room, no Opus.
-
-- Branch contents: `feat/livecall` `609be1f` +
-  - `27bf05c` standard websocket event vocabulary (same as the bridge);
-  - `cd43d4c` livekit-agents pinned to 1.8.11 on Python 3.13 (same as the three services); preload list re-recorded;
-    onnxruntime telemetry thread disabled (it broke the one-thread fork server);
-  - `dcc54a9` optional `PROMETHEUS_PORT` (`nva_single_*` metrics);
-  - `6d285bf` end-of-call report in nva's exact format (transcript, timed messages, tool calls, `integrationType`);
-  - `e404e3b` call audio filed under the run item id (how the backend links it to the item).
-- Dispatched only by the old backend (`combat-ai-core` `loadlab-single-service`, `6622ffc2` + `5da92454`); `develop`
-  removed that path.
-
-### Capabilities side by side
-
-| Capability | Three services | Single service |
+| On 3 CPU cores / 6 GiB, same scenarios | Three services | Single service |
 | --- | --- | --- |
-| Agent types | Custom websocket, Vapi, LiveKit agent (standard events for all) | Custom websocket (standard events); Vapi and LiveKit with older event handling |
-| Media path | Agent → bridge → LiveKit (Opus) → nva, and back | Agent → the call's process |
-| Line audio | Continuous 20 ms frames | Silence only after 300 ms of quiet (gaps up to ~300 ms) |
-| Recording | Recorder service: stereo MP3 to S3 during the call | Raw 16 kHz legs to the backend, which assembles the MP3 |
-| End-of-call report | nva format (transcript, messages, tool calls) | Same format since `6d285bf` |
-| Conversation trace in the UI | Yes | Yes with the updated old backend (`5da92454`) |
-| Back-pressure | None: the backend starts every call of a run at once | 503 at `MAX_CONCURRENT_SESSIONS`, with Retry-After |
-| Crash isolation | Per process, per service | Per call process |
-| Duplicate dispatch protection | No | Yes |
-| Live listen | No | Yes (`/simulations/{id}/listen`) |
-| Metrics | `PROMETHEUS_PORT` (livekit-agents worker metrics) | `PROMETHEUS_PORT` (calls in flight, capacity, dispatch outcomes, spawn time, durations, end reasons, loop stalls) |
-| Extra infrastructure | LiveKit server, Redis, S3 | None beyond the backend |
-| Supported by current backend (`develop`) | Yes | No |
+| Calls at once with clean audio | **10** (first dropouts at 12, broken at 14) | **40** (first small dropouts at 50, degrades gradually to 80) |
+| CPU per extra call in flight | 0.38-0.47 cores | 0.08-0.11 cores |
+| Memory per extra call / at idle | ~180 MiB / 1.4 GiB | ~64 MiB / 0.3 GiB |
+| Time to first persona audio, p95, at the clean limit | 3.7 s | 0.7 s |
+| CPU-s per call-minute: service(s) / backend / LiveKit (mock, through the product) | ~25 / 8-12 / 1.5 → **~36** | ~5.5 / 9.5-12 / - → **~16** |
+| 4 calls triggered at once (product path) | **9 of 16 calls failed** (LiveKit refused dispatch) | 0 failures (in every burst, 4 to 20) |
+| 30-minute soak at ~70% of the clean limit | 7 at once, 135 calls, stable, no leak | 28 at once, 532 calls, stable, no leak |
+| Needs LiveKit for custom websocket / Vapi agents | Yes (3 connections per call) | No |
+
+What favours the three services: the current backend (`develop`) dispatches them today; crash isolation per service;
+a LiveKit-native media path. None of this outweighs the measured cost and reliability gap; the backend dispatch path
+for the single service is a small, known change (it existed before).
+
+Caveats on every number: one laptop (6 cores / 12 threads, SUT pinned to 3 cores), mocked providers and agent
+(made realistic: continuous audio and a dense event stream, within 10-20% of a real Vapi call's CPU), 1-2 minute
+calls. Ratios are solid; absolute capacities are for this machine.
 
 ---
 
-## 2. How it was tested (netra-voice-loadlab)
+## 1. The systems (as tested)
 
-Everything outside the systems under test is mocked, so runs cost nothing and are repeatable:
+| | Three services | Single service |
+| --- | --- | --- |
+| Repo / branch / commit | `netra-voice-subsystems` `loadlab` `6187bf7` | `netra-voice-agent` `loadlab` `8606b2b` |
+| Per call | A LiveKit room with 3 agent workers (3 job processes): nva (persona: STT, LLM, TTS, VAD), bridge (connects the agent under test), recorder (stereo MP3 to S3) | One OS process forked from a preloaded fork server; the agent's connection terminates in that process |
+| Media path | Agent → bridge → LiveKit (Opus) → nva, and back; recorder subscribes to both | Agent ↔ the call's process |
+| Recording | Recorder service: MP3 to S3 during the call | Raw 16 kHz legs posted to the backend, which assembles and denoises the MP3 |
+| Dispatch | Backend `develop`: LiveKit agent dispatch | Old backend `loadlab-single-service`: `POST /simulations` (503 + Retry-After at capacity) |
+| Needs | LiveKit server (or Cloud), Redis, S3 | Nothing beyond the backend (LiveKit only when the agent under test is a LiveKit agent, in the customer's project) |
+| SDK | livekit-agents 1.8.11, Python 3.13 | Same |
 
-- **Mock agent under test** (`loadlab aut`): speaks the custom websocket protocol, answers with recorded speech
-  (LibriSpeech corpus), takes turns with its own VAD, calls tools, hangs up. It also measures from outside: persona
-  response time and gaps in the audio it receives.
-- **Fake OpenAI providers** (`loadlab providers`): STT, streaming LLM (ends calls through nva's `end_call` tool) and
-  TTS (returns corpus clips), with realistic latency.
-- **Load driver** (`loadlab drive`): plays the backend for either system (`--system multi|single`), closed-loop
-  concurrency, `--max-calls`, scenario lists (`profiles/compare-20.json`).
-- **Resource sampler** (`loadlab resources`): per-container CPU, memory, CPU pressure from cgroup v2, plus a host
-  process group (the backend and its ffmpeg runs). Reports cost per calls in flight and CPU-seconds per call,
-  including work after the call ends. (cAdvisor cannot read Docker 29's containerd image store.)
-- **Isolated environment** (`scripts/isolated.sh`): the system under test on CPU cores 0-2 with 6 GiB (single: all
-  of it; three services: 3 / 1.5 / 1.5 GiB); LiveKit, Redis, MinIO, mocks, monitoring and the driver on cores 3-5.
-  Images tagged by commit; every run writes a manifest. Two modes: **driver** (the driver plays the backend) and
-  **backend** (a local combat-ai-core dispatches, so runs appear in the UI).
-- **UI datasets** (local backend): "loadlab compare 20 (mock)" (40 scenarios: 20 distinct, each twice, 6 with
-  background noise, 2-minute cap) and "loadlab cost 4 (mock)" (4 scenarios), agent "Iso mock agent"
-  (`ws://172.30.0.20:8765/ws?profile=realistic`), provider "mock-models" (`http://172.30.0.21:8766/v1`).
+**Parity work done before measuring** (both sides; details in CONTEXT.md and the commits):
+- Same standard event vocabulary for custom websocket agents; Vapi events ported from the bridge (tool calls,
+  conversation updates, end reasons, client messages, no-denoising when background noise is set); LiveKit agents:
+  join before dispatch, agent transcript and tools in the report.
+- Same end-of-call report (nva format: transcript, timed messages, tool calls), same end reasons, dial timeouts,
+  error paths, endpointing defaults, recordings for every agent type.
+- Backend: both branches build the same turns, traces and evaluations (turn-text fix for nva-built traces committed
+  on both); post-call state checked equal in the UI, Postgres and MinIO.
+- Remaining small differences: listed in GAPS.md (timers, join timeout, token TTL).
 
----
+## 2. How it was tested
+
+- **Isolated environment**: the system under test pinned to cores 0-2 (6 threads) with 6 GiB (three services split
+  3 / 1.5 / 1.5 GiB); LiveKit, Redis, MinIO, mocks, monitoring and the driver on the other cores. Same warm processes
+  (2), same images per commit, same log level.
+- **Mocks** (free, repeatable): an agent under test speaking the custom websocket protocol (recorded speech, its own
+  turn-taking, tool calls, hang-ups) and OpenAI-compatible STT/LLM/TTS fakes with realistic latency.
+- **Mock realism check against real agents.** Real platforms stream audio continuously and send many events (Vapi:
+  ~770 per call). The mock now does the same (`silence=fill&events=firehose`). CPU per call-minute, one call each:
+
+  | | Old mock | Realistic mock | Real Vapi |
+  | --- | --- | --- | --- |
+  | Three services | 17.7 | 22.1 | 27.3 |
+  | Single service | 6.0 | 11.8 | 13.0 |
+
+  The rest (10-20%) is Vapi-specific message handling. Real LiveKit agents cost 3-5x more on both systems (WebRTC
+  to the customer's LiveKit both ways).
+- **Two ways of driving load**:
+  - *Product path* (backend mode): the local backend dispatches a dataset of N items; all N start at once. Measures
+    the backend's post-call work too, and the dispatch path.
+  - *Driver* (driver mode): the load driver plays the backend; waves of N calls at once, and closed-loop soaks.
+- **Audio check**: the mock agent saves the persona audio it receives; `loadlab audio analyze` rebuilds what a
+  listener with a 60 ms buffer hears and counts dropouts inside speech (late audio and digital silence). Validated by
+  listening. This is the "does it still sound right" criterion: a call can report `completed` and be full of holes.
 
 ## 3. Results
 
-All in the isolated environment unless noted. "Gaps" are holes in the persona audio the agent receives.
+### 3.1 Capacity: one wave of N calls at once (driver, realistic mock, 2-minute cap)
 
-### 3.1 Light load (driver, 1 then 2 calls at once, 60 s calls, 5 calls each)
+| N | System | Healthy | Calls with dropouts | Dropouts per speech minute | Longest | First audio p95 | CPU pressure |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 | Three services | 4/4 | 0 | 0 | - | 1.1 s | 0.02 |
+| 6 | Three services | 5/6 | 0 | 0 | - | 1.7 s | 0.06 |
+| 8 | Three services | 8/8 | 0 | 0 | - | 2.4 s | 0.11 |
+| 10 | Three services | 9/10 | 0 | 0 | - | 3.7 s | 0.28 |
+| 12 | Three services | 12/12 | 3 | 1.7 | 0.2 s | 3.8 s | 0.63 |
+| 14 | Three services | 14/14 | **12** | **38** | **5.7 s** | 6.6 s | 0.92 |
+| 16 | Three services | 16/16 | 14 | 12.6 | 1.2 s | 9.0 s | 0.91 |
+| 10 | Single | 10/10 | 0 | 0 | - | 0.02 s | 0.00 |
+| 20 | Single | 18/20 | 0 | 0 | - | 0.08 s | 0.02 |
+| 30 | Single | 29/30 | 0 | 0 | - | 0.3 s | 0.10 |
+| 40 | Single | 37/40 | 0 (max 15 ms) | 0.3 | 15 ms | 0.7 s | 0.29 |
+| 50 | Single | 46/50 | 13 | 1.0 | 74 ms | 1.9 s | 0.81 |
+| 60 | Single | 58/60 | 16 | 1.2 | 1.2 s | 3.2 s | 1.00 |
+| 80 | Single | 78/80 | 34 | 2.5 | 3.5 s | 5.2 s | - |
 
-| | Three services | Single service (`27bf05c`, SDK 1.8.13 / py3.12) |
+- **Clean limit on 3 cores: three services 10, single service 40.** Both reach it at about 4.1-4.4 of 6 threads busy;
+  past CPU pressure ~0.6 the audio starts to break.
+- **They break differently.** The three services fall off a cliff (12 → 14: from 1.7 to 38 dropouts per minute, holes
+  of seconds). Each call is three Python processes that must each move a frame every 20 ms plus a relay hop through
+  LiveKit; a starved producer means frames never made, which arrive as digital silence. The single service degrades
+  slowly (one process per call, no relay hop).
+- Unhealthy calls up to the limit are the shared `silence` end bug (both systems, ~5%; GAPS.md), not load.
+- Status hides it: at 14 and 16 calls every three-service call reported healthy while 12-14 of them had holes.
+
+### 3.2 Through the product: N items triggered at once from the backend
+
+| N | Three services | Single service |
 | --- | --- | --- |
-| Healthy | 5/5 | 5/5 |
-| Idle CPU / memory | 0.17 cores / 1.31 GiB | 0.02 cores / 0.32 GiB |
-| Cost per extra call | 0.58 cores, 181 MiB | 0.13 cores, 63 MiB |
-| Persona response p50 / p95 | 2.78 / 3.09 s | 2.53 / 2.94 s |
-| Gaps over 100 ms | 0 | 365 (about 300 ms each, every call) |
+| 4 | 1/4, 2/4, 3/4 completed (three runs) + Vapi 1/4 | 4/4 (+ Vapi 4/4, LiveKit agent 4/4) |
+| 5 | 5/5 | 5/5 |
+| 10 | 9/10 | 10/10 |
+| 20 | 20/20, but **17 with dropouts** (71/min, up to 24.9 s) and 8 ended as `silence` | 20/20, no dropouts |
 
-### 3.2 Full load from the UI (40 calls at once, same dataset, same agent)
+**Every three-service failure was a LiveKit dispatch refusal** ("no workers with sufficient capacity", one per failed
+room): while job processes spawn, the workers report themselves over livekit-agents' `load_threshold` (0.7, the
+default, also in production), LiveKit drops the job, and nothing retries. The item fails a minute later as "bridge
+never joined". Whether a burst hits it is timing luck (4 failed more than 20). Fixable (retry in the backend, higher
+threshold, more warm processes), but it is how production behaves today.
 
-The backend starts every call of a run at once (section 4, finding 1), so both runs had 40 at once.
+### 3.3 Cost per call-minute (CPU-seconds per minute of call, above idle)
 
-| | Three services | Single service (`27bf05c`) |
-| --- | --- | --- |
-| Completed | 19 / 40 | **40 / 40** |
-| How calls ended | 21 failed (agents never joined, bridge peer timeouts), 9 of the completed ended as "silence" | Agent hung up 20, 2-minute cap 13, persona ended (goal) 7 |
-| Persona response p50 / p95 | 4.7 / 14.3 s | 2.5 / 4.0 s |
-| Largest gap per call | 1.5-12 s | 0.15-0.57 s (median 0.3 s) |
-| CPU (of 6 threads) | 5.9, saturated throughout; pressure 0.93-0.97 | 4.8 average at 35-40 calls; pressure 0.58 |
-| Memory peak | 4.8 GiB (bridge within 200 MiB of its limit) | 3.0 GiB |
-| Recording | MP3 for about 17 calls; recorder dropped audio ~3,900 times ("fell behind") | Raw audio for all 40, assembled by the backend |
-
-The same 40 calls through the driver at 20 at once: single service 40/40 healthy, p95 3.5 s, 3.55 cores average.
-
-### 3.3 Cost per minute of call, including the backend
-
-CPU-seconds per call-minute; total CPU over the run including work after the calls ended, minus idle. Three
-services measured at 4 at once (20 calls, 19 completed), single at 40 at once (40 calls); calls averaged 96-98 s.
-
-| | Three services | Single service (`27bf05c`) |
-| --- | --- | --- |
-| The system | nva 15.7 + bridge 12.2 + recorder 8.8 = **36.7** | **7.2** |
-| LiveKit | 2.5 | - |
-| Backend (Node + ffmpeg) | 12.7 | 10.6 |
-| **Total** | **≈ 52** | **≈ 18** |
-
-The backend's audio pipeline code is identical in both backend branches. For the single service it assembles raw
-chunks and encodes the MP3; for the three services it ingests nva's trace and decodes, denoises and splits the
-recorder's MP3. Similar work, different steps. The single service's audio processing queued for about 10 minutes
-after 40 calls; the three services' finished about 2 minutes after the last of 20.
-
-### 3.4 Functional check of the parity work (single service `e404e3b`, old backend `5da92454`, 4 calls from the UI)
-
-- 4/4 completed; reports accepted in nva format (`traceSource: nva`), turns and cost shown in the UI.
-- Conversation traces in ClickHouse: one per call, 39-67 spans (user and agent turns, LLM, TTS, tool calls).
-- Audio stored under the item id and assembled into the session MP3.
-- Turns and `trace_id` are built after the 10-minute voice fallback, as for the three services (section 5).
-
-### 3.5 Stutter: dropouts in the audio the agent hears (driver, one wave of N calls, no background noise)
-
-The mock saves the persona audio it receives; `loadlab audio analyze` rebuilds what a listener with a 60 ms buffer
-hears and counts dropouts **inside speech** (speech on both sides): late audio (the buffer ran dry) and digital
-silence inside speech (audio the sender lost). Pauses between sentences and turns are not counted. Single service
-`e404e3b`, three services `0fdc288`; 90 s calls.
-
-| Calls at once | System | Healthy | Calls with dropouts | Dropouts per minute of speech | Longest |
+| Load | System | Service(s) | Backend | LiveKit | Total |
 | --- | --- | --- | --- | --- | --- |
-| 4 | Three services | 4/4 | 0/4 | 0 | - |
-| 10 | Three services | 10/10 | 0/10 | 0 | - |
-| 20 | Three services | 20/20 | **18/18 with audio** | **64** (233: 221 silent, 12 late) | **13.2 s** |
-| 4 | Single | 3/4 | 0/4 | 0 | - |
-| 20 | Single | 18/20 | 0/20 | 0 | - |
-| 40 | Single | 40/40 | 2/40 | 0.18 | 3.8 ms |
+| Mock, 5-20 at once (product path) | Three services | 24-26 | 7.6-11.6 | 1.4-1.6 | **~36** |
+| Mock, 4-20 at once (product path) | Single | 4.9-5.8 | 9.5-12 | - | **~16** |
+| Driver waves (marginal cores per call × 60) | Three services | 23-28 | - | ~2 | |
+| Driver waves (marginal cores per call × 60) | Single | 4.8-6.7 | - | - | |
+| Real Vapi, 1 call | Three services | 27.2 | 7.6 | 2.4 | 37 |
+| Real Vapi, 1 call / 4 at once | Single | 13.0 / 13.6 | 25.6 / 28.4 (open, see below) | - | 39 / 42 |
+| Real LiveKit agent, 4 at once | Three services | 74.7 | (polluted) | 3.9 | |
+| Real LiveKit agent, 4 at once | Single | 38.9 | (polluted) | - | |
 
-- **The three services stutter badly at 20 calls on 3 cores**, while every call still reports `completed`: the
-  persona's speech has holes of 20 ms to 13 s (most 50-300 ms) of digital silence, i.e. audio lost while nva or the
-  bridge was starved. Status alone does not show it. Clean at 4 and 10.
-- **The single service's ~300 ms gaps all fall between utterances**, not inside speech (about 40 underruns per call,
-  none flanked by speech): it stops sending only when the persona is quiet. No audible stutter up to 40 calls.
-- Unhealthy single-service calls (1 at 4, 2 at 20) ended as `silence` (the shared silence-during-monologue bug), not
-  from audio problems.
+- **The service CPU gap is ~4.4x** under load (0.41-0.43 vs 0.093-0.098 cores per call in the soaks), about 2x
+  for real LiveKit agents (both pay for WebRTC to the customer's agent).
+- **The backend's share is about the same** for both on the mock: the single service's backend assembles and
+  denoises the MP3 from raw legs; the three services' backend decodes, denoises and splits the recorder's MP3.
+- **Open:** on the real Vapi runs the single service's backend cost 25-28 CPU-s per call-minute (2.5x its mock
+  figure); the three services' backend did not change. Those runs were attended and their backend logs were lost, so
+  this is unexplained; one unattended Vapi call per system settles it (~4 Vapi minutes). If it holds for Vapi,
+  total per-call CPU on Vapi is about even, and the single service's advantage on Vapi is capacity, reliability and
+  no LiveKit, not CPU. The services-only gap is unaffected.
+- Single service: one call alone costs ~12 CPU-s per minute; under load 5-6.6 (the three services do not show this).
+  Capacity planning uses the loaded figures.
+- The single service's backend processing queues after bursts (3.5-6.4 min after 4 real calls; ~10 min after 40
+  mock calls) since it runs after the call; the three services' recorder encodes during the call.
 
-**Why the three services stutter (20-call wave, from their logs and cgroup data):** CPU starvation of real-time
-loops. They needed 5.9 of 6 threads and waited for a CPU 60-94% of the time (at 10 calls: 3.7 threads, 11-17%).
-Each call is three Python processes (nva, bridge, recorder) that must each move a frame every 20 ms; starved, their
-event loops stalled: nva 416 times (max 3.8 s), bridge 151 (max 13.6 s), recorder 135 (max 23.9 s). A stalled
-producer means frames that never get made, and the LiveKit audio path fills them with silence, so most dropouts are
-digital silence inside speech; the longest hole (13.2 s) matches the bridge's longest stall (13.6 s). The recorder
-logged about 5,100 "mixer dropped audio" in the same wave, so recordings have holes too. Every call still reported
-`completed`. The single service has one process per call and no relay hop, so a stall delays audio slightly
-instead of cutting a hole into a sentence.
+### 3.4 Soak: 30 minutes at ~70% of the clean limit (driver, closed loop)
 
-**Wasted work found here:** in the same wave the bridge and the recorder each received and discarded about 4,600
-`lk.agent.session` data streams (and about 460 `lk.transcription` streams) that nva publishes into the room. CPU
-spent on the processes that then fall behind; fixable (nva stops publishing, or the two stop subscribing).
+| | Three services, 7 in flight | Single, 28 in flight |
+| --- | --- | --- |
+| Calls | 135 (127 healthy, 94%) | 532 (502 healthy, 94%) |
+| Unhealthy | 8 `silence` (shared bug) | 28 `silence` (shared bug), 2 dispatch errors (`ServerDisconnectedError`) |
+| Dropouts | 11 calls, 0.25 per speech minute, longest 42 ms | 24 calls, 0.16 per speech minute, longest 28 ms |
+| First audio p95 | 0.66 s | 0.01 s |
+| CPU | ~2.9 cores (nva 1.1-1.4, bridge 0.9-1.0, recorder 0.5-0.8) + LiveKit 0.16 | ~2.6 cores |
+| Memory | flat: nva 1.46 GiB, bridge 575 MiB, recorder 670 MiB | flat ~2.1 GiB; idle after: 447 MiB (312 before) |
 
----
+Both are stable at sustained load: no memory growth, no degradation over time.
 
-## 4. Findings
+## 4. Cost model
 
-1. **The backend does not limit calls in flight** (`develop`). `VOICE_SIM_RUN_CONCURRENCY` limits the dispatch
-   queue, and a dispatch job ends once the room exists, so every call of a run starts within seconds. At 40 calls,
-   nva's processes were killed for memory (3 GiB limit) and 28 calls failed ("nva was shut down"). To run N at a
-   time today, use datasets of N items, triggered one after another.
-2. **Three services under overload fail at process start**: job processes time out initializing ("error
-   initializing process"), the bridge gives up waiting for nva and the recorder (`peers_timeout`), rooms close
-   empty. The recorder also drops audio when starved.
-3. **Single service: ~300 ms holes in the line audio** whenever the persona pauses (`QUIET_AFTER_SECONDS`), at any
-   load. Decision: not fixed for now; to be measured (section 6).
-4. **Single service: event-loop stalls of 250 ms-2.2 s (median ~300 ms)** while 40 call processes start at once; none
-   during calls, and no crashes from the known loop-monitor segfault.
-5. **livekit-server silently loses about 4% of dispatches** (3 of 69 locally; 1 of 20 again at 4 at once: "bridge
-   never joined"). Root cause unknown.
-6. **nva ends calls as "silence" while the agent is mid-monologue** (batch STT). Present in both systems.
-7. **The backend's webhook handler still uses the old recorder identity `netra-egress`**: a recording failure no
-   longer fails the item.
-8. **nva preloads about 400 MiB of models it never uses** (`LIVEKIT_AGENTS_PRELOAD_LOCAL_INFERENCE`).
-9. **onnxruntime 1.30+ starts a telemetry thread on import**, which breaks a one-thread fork server; disabled in the
-   single service with `ORT_DISABLE_TELEMETRY=1`.
-10. **cAdvisor (0.49-0.53) sees no containers on Docker 29 with the containerd image store**; replaced by
-    `loadlab resources`.
-11. **Three services stutter under CPU starvation while reporting success**: at 20 calls on 3 cores, 18 of 18 calls
-    had dropouts inside speech (up to 13 s); none at 10. Cause above (section 3.5).
-12. **nva's session telemetry streams reach every participant**: the bridge and recorder each discard thousands per
-    wave (`lk.agent.session`, `lk.transcription`).
+### 4.1 Compute (system under test only, provisioned for peak concurrency)
 
-Details and fixes for 5-8 and 10: [GAPS.md](GAPS.md).
+Capacity per 6 vCPU (this test's 3 cores / 6 threads): three services 10 calls, single 40. At an illustrative
+$0.0425 per vCPU-hour (AWS c6i on-demand; use your own rate), running 24/7:
 
----
+| Peak concurrent calls | Three services | Single service |
+| --- | --- | --- |
+| 20 | 12 vCPU, ~$370/month | 6 vCPU, ~$190/month |
+| 100 | 60 vCPU, ~$1,860/month | 18 vCPU, ~$560/month |
+| 500 | 300 vCPU, ~$9,300/month | 78 vCPU, ~$2,400/month |
 
-## 5. Open items
+Memory follows the same direction (180 vs 64 MiB per call, plus 1.4 vs 0.3 GiB idle per node). Autoscaling lowers
+both bills but not the ratio. The backend's audio work is about the same for both (section 3.3).
 
-- **Post-call parity: both systems end in the same state** (corrected 2026-11-21; the earlier "evaluation stays
-  Pending" was the 10-minute voice fallback). Turn text was empty for both because the backend did not recognise
-  nva-built spans; fixed locally in both backend branches (GAPS.md). Per-turn audio clips are not built for either
-  (not needed).
-- **The current backend cannot dispatch the single service.** If it is chosen, `develop` needs a dispatch path for
-  it again (or the single service accepts LiveKit dispatch like nva). The report side already matches nva.
-- **Single service, other agent types**: Vapi and LiveKit agents use older event handling than the bridge; a
-  LiveKit agent's own transcript and Vapi tool calls are not read.
-- **Single-service timers** still differ (max duration from session start, fixed 90 s "agent never spoke").
-- **The cost and load numbers for the single service predate the parity work** (they used `27bf05c`: SDK 1.8.13,
-  Python 3.12, no transcript report). Re-run with `e404e3b` before the final report.
+### 4.2 LiveKit Cloud (three services only, for custom websocket and Vapi agents)
 
-## 6. Next steps
+From livekit.com/pricing (read 2026-11-22; sources and quotes in [COST-SOURCES.md](COST-SOURCES.md)):
 
-1. Re-run the 40-call UI comparison and the cost run with the current single service (`e404e3b`).
-2. Step tests to find each system's limit on 3 cores: three services 1 → 2 → 3 → 4 → 6; single 20 → 30 → 40 → 60.
-3. Stutter analysis without listening: save the audio the mock agent receives, detect dropouts inside speech, align
-   against the known corpus clips, and score with PESQ.
-4. Finish the old backend's evaluation step for single-service items (or decide the backend direction first).
-5. Soak (about 1 h at 70% of the limit), spike and fault runs from the test plan.
+| | Ship | Scale | Enterprise |
+| --- | --- | --- | --- |
+| Base | from $50/month | from $500/month | custom |
+| WebRTC minutes included, then | 150,000, then $0.0005/min | 1.5M, then $0.0004/min | custom |
+| Concurrent connections | 1,000 → **~333 calls** | 5,000 → **~1,666 calls** | custom |
+| Data transfer included, then | 250 GB, then $0.12/GB | 3 TB, then $0.10/GB | custom |
+
+- Our workers are self-hosted, so the "agent session minute" meter ($0.01/min per agent, 20 concurrent sessions on
+  Ship) does not apply; each of nva, bridge and recorder is a WebRTC connection: **3 connection-minutes per
+  call-minute**, ~$1.2-1.5 per 1,000 call-minutes past the allowance, plus ~1 MB of transfer per call-minute.
+  Confirm with LiveKit sales that self-hosted agents bill as connection minutes.
+- Example: 100,000 call-minutes a month = 300,000 connection minutes: Ship $50 + $75 overage; Scale $500 flat.
+  **The concurrency cap matters more than the minutes**: Ship stops at ~333 concurrent calls, Scale at ~1,666;
+  beyond that, Enterprise or self-hosting.
+- Self-hosting LiveKit instead: no per-minute bill, but an SFU to run, scale and secure (and its CPU: ~0.2 cores
+  per 10 calls here).
+- If the agent under test is a LiveKit agent, both systems join the customer's LiveKit project: that bill is not ours
+  in either design.
+- Single service: no LiveKit. It sends both raw 16 kHz legs to the backend (~64 KB/s per call, ~50 Mbit/s at 100
+  calls) for the recording.
+
+### 4.3 In proportion
+
+Provider costs (STT, LLM, TTS) are typically $0.03-0.07 per call-minute, i.e. $30-70 per 1,000 call-minutes: far
+above either system's compute or LiveKit cost. The runtime choice is mostly about **capacity, reliability and
+operations**, where the gap is large; in money it is roughly a 3-4x smaller compute bill and no LiveKit bill.
+
+## 5. Fairness
+
+- Same hardware, cores, memory, warm processes, scenarios, mocks and SDK version for both; the system under test
+  never shared cores with the infrastructure. Three services got their memory split by need (nva 3 GiB).
+- Both systems got the same parity fixes before measuring; neither got performance tuning.
+- Known cheap wins left on the table for the three services (not applied, to test them as they ship): nva publishes
+  session telemetry streams that the bridge and recorder receive and discard (thousands per wave); nva preloads
+  ~400 MiB of unused models; `load_threshold` and dispatch retry. They would help the dispatch failures and some CPU,
+  not a 4x gap: the per-call cost is three processes and a WebRTC relay.
+- Left on the table for the single service: ~300 ms holes in the line audio between persona utterances (by design,
+  not inside speech; not audible in the checks), the one-call overhead, the open Vapi backend figure.
+- LiveKit was self-hosted in the tests; LiveKit Cloud moves the SFU's CPU off our bill and adds network latency,
+  neither of which changes the comparison of our side.
+- Only the OpenAI batch provider path was load-tested (GAPS.md): streaming providers change nva's work in the same way
+  for both, since both run the same nva pipeline code.
+
+## 6. Findings to fix, whichever system is chosen
+
+1. **Three services: dispatch refusals in bursts** (section 3.2): add a backend retry / join check; raise
+   `load_threshold`.
+2. **Three services: "completed" calls with broken audio** under CPU starvation: status alone cannot be trusted;
+   size for the clean limit, or alert on the workers' loop lag.
+3. **Both: `silence` endings while the agent is mid-monologue** (~5% of calls; batch STT; GAPS.md).
+4. **Backend: no limit on calls in flight** (`develop` starts every item of a run at once; 40 items killed nva for
+   memory earlier). The single service answers 503 at capacity with Retry-After; the backend should honour it.
+5. **Backend: recorder failures not detected** (identity `netra-egress` vs `netra-recorder`).
+6. **Backend: evaluation always waits the 10-minute voice fallback** (no per-turn clips; both systems).
+7. **Single service: retry `POST /simulations` once on a connection reset** (2 of 532 in the soak).
+8. **livekit-server silently loses ~4% of dispatches** in earlier runs (root cause unknown; GAPS.md).
+9. **nva's telemetry streams reach every participant**; nva preloads unused models.
+
+## 7. If the single service is chosen
+
+1. Backend `develop`: restore the single-service dispatch path (it exists on `loadlab-single-service`), honour 503 +
+   Retry-After, retry on connection reset.
+2. Settle the Vapi backend figure (one unattended Vapi call per system).
+3. Production sizing: start from 40 calls per 6 vCPU per node minus headroom (e.g. 28, the soak level), `MAX_CONCURRENT_
+   SESSIONS` set to that, scale on the worker's in-flight metric.
+4. Drop the `chore(local): LOCAL ONLY` commits from both backend branches before merging anything.

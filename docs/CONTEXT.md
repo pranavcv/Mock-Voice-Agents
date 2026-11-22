@@ -1,6 +1,6 @@
 # Working context: voice-simulation load testing and the architecture comparison
 
-Start here. State of the work as of **2026-11-21, late evening**: the goal, what exists, how to run it, the exact
+Start here. State of the work as of **2026-11-22, early morning (UTC)**: the goal, what exists, how to run it, the exact
 state of the machine, decisions, and what is next. Results are in [REPORT.md](REPORT.md). Other references:
 [README](../README.md) (commands), [JOURNEY](JOURNEY.md) (why the mocks are built this way), [GAPS](GAPS.md)
 (what is not covered, known issues), [RUNBOOK](RUNBOOK.md) (staging campaign, not started).
@@ -23,17 +23,23 @@ version (`feat/livecall`) is tested.
 
 Why audio matters: an earlier load test of the (shared-process) single service "worked" but the audio stuttered.
 
-**Where we are:** both systems run in an isolated environment and from the UI; comparisons, a cost breakdown
-including the backend, and a stutter analysis of the received audio are done ([REPORT.md](REPORT.md)); the single
-service has been brought to near-parity on the custom websocket path. **Not yet ready for the final artifact** (see
-section 7: re-run with the current single service, find each system's limit, soak). The user has further ideas to
-bring in the next session. The final artifact is made only when the user says the tests are done; until then
-[REPORT.md](REPORT.md) is the report.
+**Where we are: tests done, final report written** ([REPORT.md](REPORT.md), recommendation: the single service).
+Both systems were brought to parity (custom websocket, Vapi, LiveKit agents; same report, recordings, end reasons,
+post-call state), real-agent runs were made (Vapi "Marlo-vapi", LiveKit "pranav loan agent"), the mock was made
+realistic (continuous audio + firehose events, within 10-20% of a real Vapi call), and an overnight campaign ran
+(product-path bursts, stutter waves, 30-minute soaks). One open item needs the user: an unattended Vapi call per
+system to settle the single service's backend cost on Vapi (REPORT.md 3.3).
 
-**Headline so far:** on the same 3 cores / 6 GiB, the three services stutter (dropouts of up to 13 s inside the
-persona's speech, while every call reports `completed`) at 20 calls and fail most calls at 40; the single service ran
-40 at once with no audible stutter, at about 3-5x less CPU per call (backend included). Cause of the stutter: CPU
-starvation of three real-time Python processes per call plus LiveKit (REPORT.md section 3.5).
+**Headline:** on 3 cores / 6 GiB the three services carry 10 calls with clean audio, the single service 40; per extra
+call 0.38-0.47 vs 0.08-0.11 cores and ~180 vs ~64 MiB; the three services lose calls in bursts (LiveKit refuses
+dispatch above `load_threshold` 0.7, 9 of 16 calls in 4-call bursts) and report broken-audio calls as completed.
+
+**Run records:** every run is a folder `out/iso/<label>-<time>/` (manifest, resources, items, reports, logs, audio,
+cpu-window); index in `out/iso/LEDGER.md` (product-path runs) and `out/iso/campaign-night.log` (overnight campaign).
+`out/iso/` is ~6.6 GB (raw received audio per call); keep the real-agent runs (`real-*`, `vapi4-*`, `lk4-*`).
+Scripts: `scripts/backend.sh single|multi|stop` (switch the backend, timestamped log), `scripts/run_one.sh`
+(one product-path run, recorded and collected), `scripts/collect_run.py`, `scripts/wait_run.sh`,
+`scripts/mcp_local.py` (local MCP), `scripts/campaign_night.sh`, `scripts/campaign_soak.sh`.
 
 ---
 
@@ -41,13 +47,13 @@ starvation of three real-time Python processes per call plus LiveKit (REPORT.md 
 
 | Thing | State |
 | --- | --- |
-| Backend on :3002 | **The old branch**, from the worktree `../combat-ai-core-single` (`loadlab-single-service` `5da92454`), started by Claude with `API_BASE_URL=http://host.docker.internal:3002 VOICE_SIM_WORKER_BASE_URL=http://localhost:18080 npm run start:dev`, log `.isolated/backend-single.log`. Not the user's terminal |
-| Isolated env | Up, **driver mode**, **three services** running (`0fdc288cb0`); single service stopped (image `loadlab-sut/single:e404e3bd0a` built). LiveKit on :17880 with the env's own keys. For UI runs switch with `scripts/isolated.sh up single --backend` (matches the backend now running) or `up multi --backend` (needs `develop` on :3002) |
+| Backend on :3002 | **The old branch** (`../combat-ai-core-single`, `loadlab-single-service` `8b17a114`), started by `scripts/backend.sh single`, log `.isolated/backend-single-<time>.log`. Switch with `scripts/backend.sh multi` |
+| Isolated env | Up, **driver mode**, **three services** (`6187bf73f6`); single image `loadlab-sut/single:8606b2b290`. For UI runs: `scripts/isolated.sh up single --backend` (matches the backend running) or `up multi --backend` after `scripts/backend.sh multi` |
 | Local stack (`scripts/local-stack.sh`) | Down (`up` of the isolated env stops it; they would compete for CPU and port 7880) |
 | Frontend | The user's, on :3000 |
 | Backend UI config changed | Provider "mock-models" base URL is `http://172.30.0.21:8766/v1` (was `http://127.0.0.1:18866/v1`, needed again for the local stack). Agent "Iso mock agent" = `ws://172.30.0.20:8765/ws?profile=realistic` (the old "Realistic Agent Mock" was replaced) |
 | Old stack | `egress-memtest` compose project stopped (not removed): `docker compose -p egress-memtest start` |
-| Disk | `out/iso/` holds about 0.5 GB of run data (raw audio for each call); delete old runs when no longer needed |
+| Disk | `out/iso/` holds ~6.6 GB of run data (raw audio per call); delete old mock runs when no longer needed, keep the real-agent ones |
 
 **Switch the backend** (only one runs on :3002):
 
@@ -158,24 +164,12 @@ No schema differences between `loadlab-single-service` and `develop`: both share
 
 ## 7. Open items and next steps
 
-**Proposed final test batch (about 1.5-2 h, all automated, before the final artifact):**
-1. Re-run the cost run and the 40-call UI comparison with the current single service (`e404e3b`); the REPORT.md
-   numbers for the single service in 3.1-3.3 used `27bf05c` (SDK 1.8.13 / Python 3.12, no transcript report).
-2. Step tests with the audio check to find where each system starts to stutter on 3 cores: three services 10, 12, 14,
-   16, 18; single 40, 50, 60, 80. Headline number: calls per core before stutter.
-3. A 30-minute soak for each system at about 70% of its limit (memory growth, degradation over time).
-
-**Other open items:**
-- **Post-call parity: done** (GAPS.md). Both systems end the same way; the "Pending" was the 10-minute voice
-  fallback. Turn-text fix (`NVA` provider in the backend's voice field map) is **uncommitted** in both backend
-  checkouts. Per-turn audio is not needed (user decision).
-- **Backend direction if the single service is chosen:** `develop` needs a dispatch path for it again.
-- **Three services, cheap win:** stop the bridge and recorder receiving nva's `lk.agent.session` /
-  `lk.transcription` streams (thousands discarded per wave; GAPS.md).
-- Not covered yet: Vapi / LiveKit agents, background-noise calls (the audio check sees only `late` holes there),
-  fault injection, quality scoring of distorted (not missing) audio (PESQ against the corpus clips).
-- Single-service leftovers: Vapi / LiveKit agent event handling, call timers.
-- Housekeeping: give this repo a remote; restore the "mock-models" URL and run the backend from the user's terminal
-  when going back to the local stack.
-
-Findings are listed in REPORT.md section 4 and detailed in GAPS.md.
+1. **Settle the Vapi backend figure** (needs the user's go: ~4 Vapi minutes): one unattended Marlo-vapi call per
+   system with `scripts/run_one.sh`, nothing else running, UI closed.
+2. **Present the recommendation** (REPORT.md; a shareable deck/page was published from it).
+3. If the single service is chosen: REPORT.md section 7 (backend dispatch path, 503 + Retry-After, retry on reset,
+   sizing at ~28 calls per 6 vCPU).
+4. Findings to fix either way: REPORT.md section 6.
+5. Housekeeping: drop `chore(local): LOCAL ONLY` commits before merging backend branches; restore the "mock-models"
+   URL for the local stack; `voice-ai-eval/voice-agent/.env` points at the local backend (backup
+   `.env.bak-loadlab-*`): restore it when done; delete old mock run folders under `out/iso/`.

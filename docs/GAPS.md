@@ -147,3 +147,32 @@ To close it, Deepgram STT first (most likely in production):
   mix and parsing), i.e. agent-type-specific, not a mock flaw. A fake Vapi API (`VAPI_BASE_URL` / `VAPI_API_BASE`)
   would close it; not built (cost/benefit). Read load-test capacities as for custom websocket agents, and expect
   Vapi agents to need roughly 10-20% more CPU on both systems; LiveKit agents 3-5x more (WebRTC both ways).
+
+## Overnight campaign, 2026-11-22 (parity builds: single `8606b2b`, three services `6187bf7`; continuous+firehose mock)
+
+Every run: `out/iso/<label>-<time>/`, summary lines in `out/iso/campaign-night.log`, ledger `out/iso/LEDGER.md`.
+Scripts: `scripts/run_one.sh`, `scripts/campaign_night.sh`, `scripts/campaign_soak.sh`.
+
+- **Three services: dispatch refusals reproduced on free mocks, so not Vapi-specific.** Bursts of 4 items through the
+  backend failed 3, 2 and 1 of 4 (with the Vapi run: 9 of 16 calls), 10 items failed 1, while 5 and 20 failed none.
+  Every failed item matches one livekit-server `no workers with sufficient capacity` (`agenthandler.go`) for its room,
+  one for one; the failure shows as "bridge never joined" or a `peers_timeout` without a report. Cause: workers in
+  `start` mode report themselves full above `load_threshold` 0.7 while job processes spawn, and neither LiveKit nor
+  the backend retries. Fix options: retry the dispatch in the backend, raise `load_threshold`, or more warm processes.
+  (The many `not dispatching agent job since no worker is available` lines for `JT_PUBLISHER`/`JT_PARTICIPANT` are
+  LiveKit's automatic dispatch, unrelated: workers are named.)
+- **"Completed" hides broken audio on the three services.** 20 at once through the backend: 20/20 completed, but 17
+  calls had dropouts (71 per speech minute, longest 24.9 s) and 8 ended as `silence`.
+- **The `silence` end bug hits both systems at the same rate** (~5-6% of calls in the 30-minute soaks: single 28/532,
+  three services 8/135). It is the shared watchdog bug above (agent monologue vs batch STT), not load.
+- **Single service: one call alone costs more per minute than calls under load** (one call ~12 CPU-s per call-minute;
+  4-60 at once 5-6.6). Three services do not show this (22 alone, 24-26 under load). Per-call costs in the report use
+  the loaded figures (marginal cores per call). Cause not investigated.
+- **Single service: 2 of 532 soak dispatches failed with `ServerDisconnectedError`** on `POST /simulations` (likely a
+  keep-alive race between the client and the worker's HTTP server). The backend's client would see the same; it
+  should retry once on a connection reset.
+- **Open: the single service's backend cost on real Vapi calls.** Measured 25-28 backend CPU-s per call-minute on Vapi
+  (1 and 4 calls) against 9.5-12 on the mock, while the three services' backend was 8-9 on Vapi and 7.6-11.6 on the
+  mock. Those Vapi runs were attended (UI in use) and their backend logs were lost (overwritten before
+  `scripts/backend.sh`), so the cause is unknown. One Vapi call per system, unattended, settles it (~4 Vapi minutes).
+  Until then the report shows both figures.
