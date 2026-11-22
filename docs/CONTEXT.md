@@ -35,7 +35,7 @@ call 0.38-0.47 vs 0.08-0.11 cores and ~180 vs ~64 MiB; the three services lose c
 dispatch above `load_threshold` 0.7, 9 of 16 calls in 4-call bursts) and report broken-audio calls as completed.
 
 **Run records:** every run is a folder `out/iso/<label>-<time>/` (manifest, resources, items, reports, logs, audio,
-cpu-window); index in `out/iso/LEDGER.md` (product-path runs) and `out/iso/campaign-night.log` (overnight campaign).
+cpu-window); index of every run in `out/iso/LEDGER.md` (product-path runs, then the driver waves and soaks) and `out/iso/campaign-night.log`; container logs and the Prometheus data for the night in `out/iso/campaign-archive-20261122/` (service logs for the driver waves were not kept). `out/` is gitignored: this laptop holds the only copy.
 `out/iso/` is ~6.6 GB (raw received audio per call); keep the real-agent runs (`real-*`, `vapi4-*`, `lk4-*`).
 Scripts: `scripts/backend.sh single|multi|stop` (switch the backend, timestamped log), `scripts/run_one.sh`
 (one product-path run, recorded and collected), `scripts/collect_run.py`, `scripts/wait_run.sh`,
