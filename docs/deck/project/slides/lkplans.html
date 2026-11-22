@@ -1,0 +1,27 @@
+<section id="lkplans" class="alt">
+<p class="eyebrow">LiveKit Cloud pricing</p>
+<h2>The plans, and which charges apply to us</h2>
+<div class="cols">
+<div class="col reveal" style="--i:0;flex:1.3">
+<table style="font-size:24px;">
+<tr><th style="width:28%"></th><th style="width:18%">Build</th><th style="width:27%">Ship</th><th style="width:27%">Scale</th></tr>
+<tr><td>Monthly base</td><td>$0</td><td>$50</td><td>$500</td></tr>
+<tr><td>WebRTC minutes</td><td>5,000 (hard cap)</td><td>150,000, then $0.0005/min</td><td>1.5M, then $0.0004/min</td></tr>
+<tr><td>Concurrent connections</td><td>100</td><td>1,000</td><td>5,000</td></tr>
+<tr><td>Data transfer</td><td>50 GB</td><td>250 GB, then $0.12/GB</td><td>3 TB, then $0.10/GB</td></tr>
+<tr><td>Agent session minutes*</td><td>1,000</td><td>5,000, then $0.01/min</td><td>50,000, then $0.01/min</td></tr>
+<tr><td>Concurrent agent sessions*</td><td>5</td><td>20</td><td>50, up to 600</td></tr>
+</table>
+<p class="note">Enterprise: custom pricing and limits. *Only for agents deployed on LiveKit Cloud; our workers run on our own servers.</p>
+</div>
+<div class="col reveal" style="--i:1">
+<h3>How to read it</h3>
+<p><b>A connection</b> is anyone in a room: a person or an agent. <b>A WebRTC minute</b> is one connection for one minute.</p>
+<p><b>Three services:</b> nva, bridge and recorder join every call, so a 1-minute call is 3 WebRTC minutes and a call holds 3 of the plan’s connections.</p>
+<p><b>Single service:</b> a call uses LiveKit only while someone listens live: the call plus the listener, 2 connections.</p>
+<p><b>Example</b>, 100k call-minutes a month on Ship: three services 300k minutes = $50 + 150k × $0.0005 = $125. Single, 50 listening hours: 6k minutes, so Build ($0) almost covers it; Ship ($50) for certain.</p>
+</div>
+</div>
+<p class="footer">livekit.com/pricing, read 2026-11-22; definitions from LiveKit’s quotas and limits page (docs/COST-SOURCES.md)</p>
+<aside>This is LiveKit Cloud's price list as of today. Three meters matter. Minutes: every participant in a room is billed per minute. Connections: each plan caps how many participants can be online at once, and that cap, not the per-minute price, is what forces a bigger plan. Data transfer is generous enough that we stay inside it. The agent-session charges only apply if we deployed our agents onto LiveKit's own hosting, which we do not. Applied to our two designs: the three services put three participants into a room for every call, so both the minutes and the connection cap scale with call volume. The single service only uses LiveKit when a person listens to a call live, so its usage scales with the number of listeners, which stays small. The next slide puts numbers on it.</aside>
+</section>
