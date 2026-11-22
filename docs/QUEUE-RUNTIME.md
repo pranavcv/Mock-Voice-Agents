@@ -74,6 +74,7 @@ load test. Every run is in `out/iso/` and in `out/iso/LEDGER.md` ("Queue runtime
 | Agent down (a failure the call reports) | one failed report, no retry | failed: "could not connect to the agent"; 1 attempt, 1 report | `qdrill-aut-down-20261122-142705` |
 | 20 calls at once | all complete, clean audio | 20/20; 1 frame late by 0.4 ms | `qburst20-single-20261122-142834` |
 | 40 calls at once (2 × 20) | all complete, clean audio | 40/40; 3 frames late by ≤ 2.3 ms in 14 min of speech | `qburst40-single-20261122-143427` |
+| 1 real Vapi call (Marlo-vapi, 'loadlab mock 01'; persona on mock models) | completes; Vapi transcript, recording | completed at its 2-minute limit (`max_duration`), 9 turns; Vapi call id recorded; 43 transcript lines from Vapi's own messages; WAV stereo 123.4 s with audio on both sides; session and denoised MP3 written; backend 22.4 / worker 16.3 CPU-s | `qvapi1-single-20261122-163226` |
 | 20 calls, global cap 10 | never more than 10 in flight, all complete | max 10 in flight; the second ten started as slots freed; 20/20 | `qcap10-single-20261122-144107` |
 
 No backstop fired falsely in any run.
@@ -91,9 +92,7 @@ The old backend figure is if anything low: its audio backlog ran past the 150 s 
 
 ## 3. Not tested, and what is left
 
-- **Real agents.** No real Vapi or LiveKit-agent call through the queue yet (Vapi credits; asks for an OK). The
-  transports are the ones checked with real agents in the load test; the new parts (queue, events, WAV) sit
-  around them.
+- **Real agents.** One real Vapi call (Marlo) through the queue passed. No real LiveKit-agent call yet.
 - **Several worker pods.** One pod was tested. Pub/sub and the queue are built for many; a two-pod run is cheap.
 - **Load-lab driver.** Driver mode still posts to `/simulations`, which is gone; capacity waves in driver mode need
   the driver to enqueue jobs instead (planned, not done). The 40-call run through the backend covers capacity at
