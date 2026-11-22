@@ -5,6 +5,13 @@ state of the machine, decisions, and what is next. Results are in [REPORT.md](RE
 [README](../README.md) (commands), [JOURNEY](JOURNEY.md) (why the mocks are built this way), [GAPS](GAPS.md)
 (what is not covered, known issues), [RUNBOOK](RUNBOOK.md) (staging campaign, not started).
 
+**Update 2026-11-22 (afternoon IST): the single service is being built for production.** Queue dispatch (BullMQ),
+pub/sub live listen, the bridge's standard events and in-call S3 WAV recording are built on `feat/queue-runtime`
+(netra-voice-agent, worktree `../netra-voice-agent-queue`) and `feat/voice-sim-queue` (combat-ai-core, worktree
+`../combat-ai-core-queue`), and tested end to end with the mocks: see [QUEUE-RUNTIME.md](QUEUE-RUNTIME.md). The
+machine state below is from before; now the backend on :3002 is `scripts/backend.sh queue` and the isolated env is
+in backend mode with the single image `loadlab-sut/single:f84d7d125a` (`SINGLE_DIR=../netra-voice-agent-queue`).
+
 ---
 
 ## 1. The goal
