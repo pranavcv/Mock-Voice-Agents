@@ -2,6 +2,7 @@
 # Switch the local backend on :3002 between the two branches, never losing a log.
 #   scripts/backend.sh single   # ../combat-ai-core-single (loadlab-single-service): dispatches the single service
 #   scripts/backend.sh multi    # ../combat-ai-core (develop): dispatches the three services
+#   scripts/backend.sh queue    # ../combat-ai-core-queue (feat/voice-sim-queue): queues calls for the single service
 #   scripts/backend.sh stop
 # The whole subshell is redirected, so no process keeps the caller's stdout open (a pipe into `tail` would hang).
 # Each start writes .isolated/backend-<which>-<UTC timestamp>.log (nothing is overwritten) and waits for :3002.
@@ -30,7 +31,12 @@ start() {
                exec setsid nohup npm run start:dev) >"$log" 2>&1 </dev/null & disown ;;
     multi)  dir="$NETRA/combat-ai-core"
             (cd "$dir" && exec setsid nohup npm run start:dev) >"$log" 2>&1 </dev/null & disown ;;
-    *) echo "usage: $0 single|multi|stop" >&2; exit 2 ;;
+    queue)  dir="$NETRA/combat-ai-core-queue"
+            # The worker container reports to the host; the listen room is the isolated LiveKit (devkey).
+            (cd "$dir" && API_BASE_URL=http://host.docker.internal:3002 VOICE_SIM_RUNTIME=queue \
+               LISTEN_LIVEKIT_URL=ws://172.30.0.10:7880 LISTEN_LIVEKIT_API_KEY=devkey \
+               exec setsid nohup npm run start:dev) >"$log" 2>&1 </dev/null & disown ;;
+    *) echo "usage: $0 single|multi|queue|stop" >&2; exit 2 ;;
   esac
   echo "starting $which backend from $dir ($(git -C "$dir" rev-parse --short HEAD)), log $log"
   for i in $(seq 1 150); do ss -ltnH 'sport = :3002' | grep -q . && { echo "up after $((i * 2))s"; return 0; }; sleep 2; done
@@ -39,6 +45,6 @@ start() {
 
 case "${1:-}" in
   stop) stop ;;
-  single|multi) stop; start "$1" ;;
-  *) echo "usage: $0 single|multi|stop" >&2; exit 2 ;;
+  single|multi|queue) stop; start "$1" ;;
+  *) echo "usage: $0 single|multi|queue|stop" >&2; exit 2 ;;
 esac

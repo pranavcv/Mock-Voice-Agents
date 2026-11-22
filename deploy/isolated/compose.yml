@@ -183,6 +183,14 @@ services:
       COMMON_ENCRYPTION_KEY: ${COMMON_ENCRYPTION_KEY:?}
       # Capacity is what the test measures: the per-replica cap must not be what stops it.
       MAX_CONCURRENT_SESSIONS: "100"
+      # The queue runtime (netra-voice-agent feat/queue-runtime): calls come from the backend's BullMQ queue
+      # and the recording goes to the backend's MinIO. Older images ignore these.
+      REDIS_URL: ${SUT_REDIS_URL:-redis://redis:6379/0}
+      WORKER_CONCURRENCY: "100"
+      AWS_ACCESS_KEY_ID: ${SUT_S3_KEY:-loadlab}
+      AWS_SECRET_ACCESS_KEY: ${SUT_S3_SECRET:-${MINIO_PASSWORD:?}}
+      AWS_DEFAULT_REGION: ${SUT_S3_REGION:-us-east-1}
+      AWS_ENDPOINT_URL_S3: ${SUT_S3_ENDPOINT:-http://minio:9000}
       IDLE_CALL_PROCESSES: ${WARM_CALLS:-2}
       PROMETHEUS_PORT: "9104"
       DRAIN_TIMEOUT_SECONDS: "30"

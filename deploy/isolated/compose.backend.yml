@@ -16,6 +16,9 @@ services:
     networks: [iso, backend]
   recorder:
     networks: [iso, backend]
+  # The single service in the queue runtime takes its calls from the backend's Redis and records to its MinIO.
+  single:
+    networks: [iso, backend]
 
 networks:
   backend:
