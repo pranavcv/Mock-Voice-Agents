@@ -1,0 +1,28 @@
+<section id="soak">
+<p class="eyebrow">Sustained load</p>
+<h2>30 minutes at 70% of each limit: both stable</h2>
+<div class="cols">
+<div class="card multi reveal" style="--i:0">
+<p class="tag multi">Three services · 7 in flight</p>
+<p class="big multi" style="font-size:96px;">135 calls</p>
+<ul>
+<li>94% healthy; the rest the shared “silence” bug</li>
+<li>Longest dropout 42 ms</li>
+<li>~2.9 cores + LiveKit 0.16</li>
+<li>Memory flat: nva 1.46 GiB, bridge 0.58, recorder 0.67</li>
+</ul>
+</div>
+<div class="card single reveal" style="--i:1">
+<p class="tag single">Single service · 28 in flight</p>
+<p class="big single" style="font-size:96px;">532 calls</p>
+<ul>
+<li>94% healthy; same bug, plus 2 dispatch resets</li>
+<li>Longest dropout 28 ms</li>
+<li>~2.6 cores</li>
+<li>Memory flat at ~2.1 GiB; no leak</li>
+</ul>
+</div>
+</div>
+<p class="footer">Closed loop: a finished call is replaced at once; out/iso/soak*</p>
+<aside>Both systems are stable over half an hour at seventy percent of their clean limit: no memory growth, no slowdown. The single service did four times the calls on slightly less CPU. Both show the same five percent of calls ending as silence, which is a shared persona bug, not load.</aside>
+</section>

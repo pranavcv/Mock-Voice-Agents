@@ -1,0 +1,23 @@
+<section id="money" class="alt">
+<p class="eyebrow">What it costs to run</p>
+<h2>Compute and LiveKit Cloud</h2>
+<div class="cols">
+<div class="col reveal" style="--i:0">
+<h3>Compute for peak concurrency</h3>
+<table style="font-size:24px;">
+<tr><th style="width:20%">Peak</th><th style="width:40%">Three services</th><th style="width:40%">Single</th></tr>
+<tr><td>20</td><td>12 vCPU, $370</td><td>6 vCPU, $190</td></tr>
+<tr><td>100</td><td>60 vCPU, $1,860</td><td>18 vCPU, $560</td></tr>
+<tr><td>500</td><td>300 vCPU, $9,300</td><td>78 vCPU, $2,400</td></tr>
+</table>
+<p class="note">Per month, 24/7. 10 vs 40 calls per 6 vCPU; illustrative $0.0425 per vCPU-hour (AWS c6i on-demand).</p>
+</div>
+<div class="col reveal" style="--i:1">
+<h3>LiveKit Cloud (three services only)</h3>
+<p>Self-hosted workers bill as connections: 3 per call. ~$1.2–1.5 per 1,000 call-minutes past the plan’s allowance, plus the plan ($50 Ship, $500 Scale).</p>
+<p><b>The cap bites first:</b> Ship allows 1,000 connections (~333 calls at once), Scale 5,000 (~1,666). Beyond that: Enterprise or self-host an SFU.</p>
+</div>
+</div>
+<p class="footer">livekit.com/pricing, read 2026-11-22 (docs/COST-SOURCES.md); confirm with LiveKit how self-hosted agents are billed</p>
+<aside>Compute scales with capacity: four times the calls per node means about a quarter of the nodes, or roughly three to four times less money for the voice workers. LiveKit Cloud's per-minute charge is small, but its concurrency caps are real: the three services use three connections per call, so the Ship plan stops at about 333 concurrent calls. For scale, provider costs for speech and language models, typically three to seven cents a minute, dwarf both; the main argument is capacity, reliability and operations.</aside>
+</section>

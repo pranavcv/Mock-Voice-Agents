@@ -1,0 +1,32 @@
+<section id="fairness">
+<p class="eyebrow">Read this before quoting the numbers</p>
+<h2>What the comparison does not settle</h2>
+<div class="cols">
+<div class="card multi reveal" style="--i:0">
+<h3>In the three services’ favour</h3>
+<ul>
+<li>The current backend dispatches them today</li>
+<li>Crash isolation per service</li>
+<li>Untried quick wins: stop unused telemetry streams, drop ~400 MiB of unused models, retry dispatch. They help, but cannot close a 4x gap</li>
+</ul>
+</div>
+<div class="card single reveal" style="--i:1">
+<h3>Against the single service</h3>
+<ul>
+<li>Its backend dispatch path must be restored on develop</li>
+<li>~300 ms gaps between utterances (not inside speech; not audible in checks)</li>
+<li>Open: its backend cost on real Vapi calls</li>
+</ul>
+</div>
+<div class="card reveal" style="--i:2">
+<h3>Limits of the test</h3>
+<ul>
+<li>One laptop, 3 pinned cores; ratios hold, capacities are for this machine</li>
+<li>Mocked providers (OpenAI batch path) and agent</li>
+<li>Self-hosted LiveKit, 1–2 minute calls</li>
+</ul>
+</div>
+</div>
+<p class="footer">Full list: docs/GAPS.md</p>
+<aside>To be fair to the three services: we tested them as they ship, without the quick wins we found. Those would fix the dispatch failures and save some CPU, but the per-call cost is three processes plus a media relay, so they do not change the ranking. The single service also has things to fix, listed here.</aside>
+</section>

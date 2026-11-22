@@ -1,0 +1,15 @@
+<section id="cost" class="alt">
+<p class="eyebrow">Cost per call</p>
+<h2>CPU-seconds per minute of call</h2>
+<table style="font-size:28px;">
+<tr><th style="width:34%">Through the product, 5–20 at once</th><th style="width:16%">Service(s)</th><th style="width:16%">Backend</th><th style="width:16%">LiveKit</th><th style="width:18%">Total</th></tr>
+<tr><td>Three services</td><td>~25</td><td>8–12</td><td>~1.5</td><td>~36</td></tr>
+<tr><td>Single service</td><td>~5.5</td><td>9.5–12</td><td>–</td><td>~16</td></tr>
+</table>
+<div class="cols" style="margin-top:16px;">
+<div class="col reveal" style="--i:0"><h3>The services: ~4.4x apart</h3><p>Three processes and a WebRTC relay per call against one process. Real agents keep the gap: Vapi 27 vs 13, LiveKit agents 75 vs 39.</p></div>
+<div class="col reveal" style="--i:1"><h3>The backend: about even</h3><p>One assembles and denoises the MP3 from raw audio, the other denoises the recorder’s MP3. Open: on real Vapi calls the single service’s backend measured 25–28; one more Vapi call settles it.</p></div>
+</div>
+<p class="footer">Above idle, all work after the call included; mock within 10–20% of real Vapi</p>
+<aside>Per minute of call, the services themselves differ by about four times. The backend does about the same amount of audio work for both, so total CPU is about 2.2 times lower for the single service. One number is still open: on the real Vapi runs the single service's backend cost was higher than on the mock. Those runs were attended and their backend logs were lost, so we want one clean Vapi call per system before quoting a Vapi total.</aside>
+</section>

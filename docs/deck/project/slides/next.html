@@ -1,0 +1,12 @@
+<section id="next" class="dark">
+<p class="eyebrow">If we choose the single service</p>
+<h2>What it takes</h2>
+<div class="cols">
+<div class="col reveal" style="--i:0"><p class="big">1</p><h3 style="color:#F7F6F2;">Restore its dispatch on develop</h3><p>The path exists on the loadlab-single-service branch; honour 503 + Retry-After and retry once on a connection reset.</p></div>
+<div class="col reveal" style="--i:1"><p class="big">2</p><h3 style="color:#F7F6F2;">Size from the soak</h3><p>Start at ~28 calls per 6 vCPU node, set the worker’s session limit to match, scale on its in-flight metric.</p></div>
+<div class="col reveal" style="--i:2"><p class="big">3</p><h3 style="color:#F7F6F2;">Fix the shared bugs</h3><p>“Silence” endings mid-monologue (~5%), no in-flight limit in the backend, the 10-minute evaluation wait.</p></div>
+</div>
+<p class="note">Open before rollout: one clean Vapi call per system, to settle the single service’s backend cost on Vapi.</p>
+<p class="footer">Report: netra-voice-loadlab docs/REPORT.md · data: out/iso/ (ledger in LEDGER.md)</p>
+<aside>The work to adopt the single service is small and known: put its dispatch path back on develop, size the nodes from the soak result, and fix the bugs both systems share. One measurement is still open and cheap to close.</aside>
+</section>

@@ -1,0 +1,12 @@
+<section id="status" class="alt">
+<p class="eyebrow">A risk you cannot see in the product</p>
+<h2>“Completed” does not mean it sounded right</h2>
+<div class="cols" style="align-items:flex-start;">
+<div class="stat reveal" style="--i:0"><p class="big multi">20 / 20</p><h3>completed</h3><p>20 calls through the product at once, three services</p></div>
+<div class="stat reveal" style="--i:1"><p class="big multi">17</p><h3>had holes in the audio</h3><p>71 dropouts per speech minute, up to 24.9 s of silence mid-sentence</p></div>
+<div class="stat reveal" style="--i:2"><p class="big multi">8</p><h3>ended as “silence”</h3><p>the persona’s audio went missing, so the call timed out</p></div>
+</div>
+<p class="lede" style="font-size:34px;">Same 20 calls on the single service: 20 completed, no dropouts. On the three services, status alone cannot tell a good test from a broken one once the workers are short of CPU.</p>
+<p class="footer">Product path (backend dispatch), realistic mock; out/iso/nburst20-*</p>
+<aside>This is the finding I would worry about most. Under load the three services keep reporting completed while the agent under test hears holes in the persona's speech, some of them many seconds long. A customer would get test results from conversations that were broken on our side. The single service ran the same 20 calls clean.</aside>
+</section>

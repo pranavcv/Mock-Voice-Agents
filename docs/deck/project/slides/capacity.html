@@ -1,0 +1,14 @@
+<section id="capacity" class="dark">
+<p class="eyebrow">Capacity on 3 CPU cores</p>
+<h2>Calls at once with clean audio</h2>
+<div class="bars" style="margin-top:40px;">
+<div class="barrow"><p class="barlabel" style="color:#F7F6F2;">Single service</p><div class="bar single grow" style="--i:0; width:1100px;"></div><p class="barval" style="color:#F0A46B;">40</p></div>
+<div class="barrow"><p class="barlabel" style="color:#F7F6F2;">Three services</p><div class="bar grow" style="--i:1; width:275px; background:#7EA6E0;"></div><p class="barval" style="color:#A9C4EC;">10</p></div>
+</div>
+<div class="cols" style="margin-top:32px;">
+<p class="reveal" style="--i:2">Both hit their limit at about 4.2 of 6 threads busy. Past that, the three services fall off a cliff: 12 calls → 1.7 dropouts per speech minute, 14 calls → 38, with holes up to 5.7 s.</p>
+<p class="reveal" style="--i:3">The single service degrades slowly: small dropouts from 50 calls, 2.5 per speech minute at 80. Time to first audio at the limit: 0.7 s vs 3.7 s (p95).</p>
+</div>
+<p class="footer">One wave of N calls at once, 2-minute cap, realistic mock; “clean” = no dropouts inside speech a listener would hear</p>
+<aside>Clean audio means no dropouts inside the persona's speech, measured from the audio the agent actually received. The three services are clean up to 10 calls, the single service up to 40. Why: every three-service call is three Python processes that each must produce a frame every 20 milliseconds, plus a relay through LiveKit. When they starve, frames are never made and the agent hears silence in the middle of a sentence.</aside>
+</section>
