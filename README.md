@@ -80,6 +80,27 @@ Graphs: **http://127.0.0.1:13000** (Grafana, opens on "Systems: CPU and memory",
 The numbers come from each system's cgroup slice (`loadlab cgroups`, the `cgroups` service), the same source as
 `docker stats`. Override the layout with `PAIR_SINGLE_CPUS`, `PAIR_MULTI_CPUS`, `PAIR_INFRA_CPUS` and `PAIR_MEM`.
 
+## Talk to the mock agent yourself
+
+A browser page that sends your microphone to the mock agent and plays back what it says. Use it to hear what the
+mock sounds like and check that it is up. It does not understand you: it waits for you to stop talking, then plays
+its next pre-recorded line.
+
+```bash
+scripts/isolated.sh up pair --backend        # or up single|multi: the mock runs in every layout
+python3 -m http.server 8099 --bind 127.0.0.1 -d tools
+```
+
+1. Open **http://127.0.0.1:8099/talk-to-mock.html**, click **Call** and allow the microphone.
+2. Speak, then pause; it answers. The log shows its events, including the text of each line.
+3. Click **Hang up** to end the call. It also hangs up by itself after 6-14 of its own turns.
+
+- **Headphones:** use them, or its voice feeds back into your microphone.
+- **Address:** the page connects to `ws://172.30.0.20:8765/ws?profile=realistic`. Edit it to try another profile
+  from `profiles/aut.yaml`, e.g. `?profile=minimal`, or `&sr=8000` for 8 kHz.
+- **Why the local server:** browsers allow the microphone only on `localhost` or HTTPS, so the page must be served,
+  not opened as a file.
+
 ## Development
 
 ```bash
