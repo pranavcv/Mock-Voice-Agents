@@ -330,9 +330,9 @@ worker. They can be deleted once the queue runtime has been live a while.
 ## 7. Running it locally
 
 ```bash
-# backend (worktree) on :3002, queue runtime
+# backend (../combat-ai-core on feat/voice-sim-queue, LOCAL ONLY stash applied) on :3002
 scripts/backend.sh queue
-# isolated env with the worker image built from the worktree, joined to the backend's Redis and MinIO
+# isolated env with the worker image built from ../netra-voice-agent (feat/queue-runtime), joined to the backend's Redis and MinIO
 scripts/isolated.sh up single --backend
 # one run, logged under out/iso/ and in the ledger
 scripts/run_one.sh <label> single <dataset-id> <agent-id> "<agent name>" "<note>"
