@@ -120,6 +120,9 @@ mem_split() {  # SUT_MEM_TOTAL (e.g. 6g, 6144m) -> NVA_MEM / BRIDGE_MEM / RECORD
     *) die "SUT_MEM_TOTAL must end in g or m: $total" ;;
   esac
   export NVA_MEM="$(( mib / 2 ))m" BRIDGE_MEM="$(( mib / 4 ))m" RECORDER_MEM="$(( mib - mib / 2 - mib / 4 ))m"
+  # Pair layout: each of the three services may grow to the system's whole budget; its slice caps their sum.
+  if [[ -f "$STATE_DIR/layout" ]]; then export NVA_MEM="$MULTI_MEM" BRIDGE_MEM="$MULTI_MEM" RECORDER_MEM="$MULTI_MEM"; fi
+  return 0
 }
 
 rev_of() {  # repo dir, path inside it -> short commit; refuses uncommitted changes to tracked files there
@@ -220,8 +223,6 @@ cmd_up() {
     rm -f "$STATE_DIR/layout"
   fi
   load_layout; secrets_env; mem_split; revs
-  # Pair: each of the three services may grow to the system's whole budget; the slice caps their sum.
-  [[ "$(layout)" == pair ]] && export NVA_MEM="$MULTI_MEM" BRIDGE_MEM="$MULTI_MEM" RECORDER_MEM="$MULTI_MEM"
   [[ -f "$CORPUS_DIR/manifest.json" ]] || die "no corpus at $CORPUS_DIR"
   mkdir -p "$RUN_DIR"
   local local_status; local_status="$("$ROOT/scripts/local-stack.sh" status 2>/dev/null || true)"
