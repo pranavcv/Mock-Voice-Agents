@@ -347,3 +347,51 @@ IDs used in tests:
 - datasets: "loadlab mock 01" `64761b79-…`, 20 scenarios `6edb3dc9-…`;
 - agents: "Iso mock agent (continuous, firehose)" `f1a36f92-…`, Marlo-vapi `fa9aa349-…`;
 - default data source `fc17a23a-…`.
+
+---
+
+## 8. Update 2026-11-23: runtime switch tested, and what the single service still lacks
+
+**Branches now:**
+
+- backend `feat/voice-sim-queue` @ `33d08a98`: adds the runtime switch commit to the five above;
+- worker `feat/queue-runtime` @ `5394cad`: adds the `.env.example` S3 settings;
+- subsystems: you are on `feat/standard-events`; that repo is no longer worked on.
+
+**One backend, two runtimes, switched by env only** (local, mock agent, through MCP):
+
+| Run | Env | Result |
+|---|---|---|
+| `rt-queue-single-20261123-143619` | `VOICE_SIM_RUNTIME=queue`, single service `5394cad` | queued → completed (10 turns) → WAV → session and denoised MP3; item `voice_runtime=queue` |
+| `rt-livekit-multi-20261123-144134` | `VOICE_SIM_RUNTIME=livekit`, three services `68ecbbe` (feat/standard-events) | dispatched into room `test-run-…` → completed (15 turns) → recorder MP3 processed; item `voice_runtime=livekit` |
+
+**The LiveKit path is unchanged from `develop`.** These files are byte-identical to `develop`: the room
+dispatcher, room service, webhook service, run-config store, room-finished check, post-processing and EOC
+processing. The changes on that path are:
+
+- the dispatch and timeout workers branch on the runtime;
+- items get a `voice_runtime` tag;
+- the recording worker tries the recorder's MP3 first (as on `develop`) and the WAV only when there is no MP3.
+
+### What the single service lacks compared with the three services' develop
+
+Call behaviour is at parity (the single service matches the parity-fixed three services, which include develop's
+behaviour). The gaps are elsewhere:
+
+| Gap | Three services (develop) | Single service | Effort |
+|---|---|---|---|
+| **Persona mic frame size** | 40 ms frames (#11: ~45% less mic CPU) | 20 ms (`transport/base.py FRAME_SECONDS`) | small; re-measure after |
+| **CI gate** | lint, type check, unit, integration and container smoke tests before the ECR push | build and push only, no tests | small |
+| **Tooling** | `uv` + `pyproject.toml`, `ruff`, `pyright` | `requirements.txt`, `pytest` only; no linter or type checker | medium |
+| **Docs in the repo** | `docs/architecture.md`, `websocket-protocol.md`, `deploy.md` committed | `docs/` is git-ignored; known issues exist only on this laptop | small |
+| **Dev deployment (combat-infra `k8s/netra-services/voice-agent/dev`)** | (not in combat-infra) | Set up for the old HTTP worker. It needs: `REDIS_URL` (backend Redis, db 0), `WORKER_CONCURRENCY`, S3 access to `VOICE_AUDIO_STORAGE_BUCKET` (IRSA role), `terminationGracePeriodSeconds` > 3900 (now 120), memory sized per call (~64 MiB + ~300 MiB base; now 2 Gi limit), scaling on the queue (KEDA) rather than CPU HPA, and no ingress (no inbound calls now) | medium |
+| **Recorder diagnostics** | logs dropped mixer frames (#8) | the WAV writer pads gaps silently; no dropped-audio metric | small |
+| **Real LiveKit-agent call through the queue, two pods, load-lab driver in queue mode** | n/a | not yet tested or built | small–medium |
+| **Queue tests with Redis down** | n/a | `TEST_REDIS_URL` pointing at a stopped Redis hangs instead of failing | small |
+
+Not gaps, because the single service does not need them:
+
+- the recorder's MP3 encoding and CPU tweak (#10): the backend encodes;
+- disabling local inference for the agent server (#7): the single service has its own fork server;
+- `bridge.event` room publishing and participant outcome attributes: the events go into the report and the listen
+  room, and the backend follows the job.
