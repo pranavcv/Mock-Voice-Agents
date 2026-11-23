@@ -1,4 +1,4 @@
-# Single service at 2 cores and 3 GiB: capacity and long calls
+# Single service vs three services at 2 cores and 3 GiB: capacity and long calls
 
 2026-11-23. The single service (netra-voice-agent `feat/queue-runtime`, image `3a36dfc5c4`) in the pair layout:
 - **resources:** cores 0-1 (4 threads) and a 3 GiB memory limit on its whole cgroup slice;
@@ -87,3 +87,64 @@ models, so the conversations themselves are not meaningful.
 | Providers | mock (`mock-models`); long calls use LLM model `loadlab-long` (profile `long-calls`: the persona never ends the call) |
 | Limits | 2-minute calls, 20 turns (bursts); 10-minute calls, 100 turns (long) |
 | Scripts | `scripts/campaign_pair_capacity.sh`, `scripts/campaign_pair_long.sh` |
+
+---
+
+## The three services, same setup (added 2026-11-23, 17:30–18:06 UTC)
+
+The three services (netra-voice-subsystems `develop`, images `7faf2ac267`):
+- **resources:** nva, bridge and recorder on cores 2-3 (4 threads), sharing one 3 GiB limit on their slice;
+- **backend:** the same branch with `VOICE_SIM_RUNTIME=livekit`, same mock agent and providers, all calls at once
+  through MCP;
+- **steps:** smaller, because the 5-call burst earlier today already reached 76% CPU.
+
+Runs: `out/iso/p3cap{5,8,12,16}-multi-*`, `out/iso/p3long5-multi-*`; log `out/iso/campaign-pair-three.log`.
+
+### Bursts (2-minute calls)
+
+| Calls at once | 5 | 8 | 12 | 16 |
+|---|---|---|---|---|
+| Completed | **2/5** | 8/8 | **7/12** | **5/16** |
+| Failed: "bridge never joined" (LiveKit refused the dispatch) | 3 | 0 | 0 | 0 |
+| Failed: "user left, no end-of-call report" (nva killed) | 0 | 0 | 5 | 11 |
+| Processes killed for memory | 0 | 0 | 5 | 11 |
+| Peak CPU, % of 2 cores (average) | 25% (12%) | 86% (47%) | **100%** (49%) | **100%** (49%) |
+| Peak CPU pressure | 13% | 73% | 100% | 100% |
+| Peak memory, of 3072 MiB (nva / bridge / recorder) | 2142 (1200 / 394 / 541) | 2905 (1531 / 624 / 750) | **3072** (1637 / 789 / 924) | **3072** (1676 / 941 / 927) |
+| Calls with audio holes / longest | 1 of 2 / **7.8 s** | 0 of 8 | 3 of 12 / 76 ms | 3 of 16 / 519 ms |
+| Worker CPU per call-minute (services + LiveKit) | 9.2 | 21.9 | 26.1 | 31.3 |
+
+LiveKit logged 12 "no workers with sufficient capacity" refusals (10 bridge, 2 recorder), all during the 5-call
+burst and the start of the long-call run. This is the known three-service dispatch bug: while the agent servers
+spawn job processes they report themselves over `load_threshold`, LiveKit refuses the job, and nothing retries.
+It hit at 5 calls and not at 8, as before: it depends on timing, not load.
+
+### Long calls: 5 calls of 10 minutes at once
+
+| | |
+|---|---|
+| Completed | **3/5**: 2 failed "bridge never joined" (dispatch refused); of the 3, two ran the full 10 minutes (93 and 100 turns) and one ended after 150 s |
+| CPU | average 18%, peak 38% of 2 cores |
+| Memory | peak 2173 MiB (1.36 GiB at idle) |
+| Worker CPU per call-minute | 21.5 |
+| Audio | clean on the 3 that ran |
+
+## Side by side (2 cores, 3 GiB each)
+
+| | Single service | Three services |
+|---|---|---|
+| Idle memory | 0.35 GiB | 1.36–1.64 GiB |
+| Memory per extra call | ~72 MiB | ~140–190 MiB (nva ~60, recorder ~45, bridge ~35) |
+| Clean limit | ~20–25 calls | ~5–8 calls |
+| First failures | 40 calls (memory; all re-run and completed) | 5 calls (dispatch refused, not retried) |
+| Breaks | 50 calls: 13 of 50 failed | 12 calls: 5 of 12; 16 calls: 11 of 16 |
+| Worker CPU per call-minute | 4.5–8.4 | 9–31 |
+| 10-minute calls | 20 at once, 20/20 completed, 32% CPU | 5 at once, 3/5 completed, 18% CPU |
+| When calls fail | killed calls are re-run by the queue; only repeat deaths fail | refused or killed calls fail; nothing retries |
+
+**At the same 2 cores and 3 GiB:**
+- **Capacity:** the single service carries about 4 times the calls before the audio degrades (20–25 against 5–8),
+  and about 4 times before calls start failing (40 against 12, or 5 when the dispatch bug hits).
+- **Memory:** the three services spend almost half their memory before any call starts.
+- **Failures:** their failures are permanent, because no retry exists on their path. The single service turned its
+  first 6 memory kills into completed calls through the queue.
