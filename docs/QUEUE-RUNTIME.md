@@ -9,8 +9,8 @@ load test. Every run is in `out/iso/` and in `out/iso/LEDGER.md` ("Queue runtime
 
 | Repo | Branch | Commits on top of its base |
 |---|---|---|
-| netra-voice-agent | `feat/queue-runtime` (worktree `../netra-voice-agent-queue`), rebased on `origin/dev` (keeps Murf, Smallest AI) | the `loadlab` parity work, then 6 new: queue consumer, pub/sub listen, standard events + fixes, S3 WAV recording, preload, drop status callback |
-| combat-ai-core | `feat/voice-sim-queue` (worktree `../combat-ai-core-queue`), from `origin/develop`, no LOCAL ONLY commits | `05ce0840` queue runtime, `2addc1dd` live listen |
+| netra-voice-agent | `feat/queue-runtime` (`../netra-voice-agent` (checked out there)), rebased on `origin/dev` (keeps Murf, Smallest AI) | the `loadlab` parity work, then 6 new: queue consumer, pub/sub listen, standard events + fixes, S3 WAV recording, preload, drop status callback |
+| combat-ai-core | `feat/voice-sim-queue` (`../combat-ai-core` (checked out there)), from `origin/develop`, no LOCAL ONLY commits | `05ce0840` queue runtime, `2addc1dd` live listen |
 | netra-voice-loadlab | `queue-runtime` | `86d37a9` isolated-env wiring (`backend.sh queue`) |
 
 `develop` was not touched. The three-service path stays behind `VOICE_SIM_RUNTIME=livekit`.
@@ -102,8 +102,8 @@ The old backend figure is if anything low: its audio backlog ran past the 150 s 
 - **Decisions open:** delete or keep the WAV after the MP3s are written (bucket lifecycle rule); job data (with
   ciphertext and the callback token) is kept in Redis for an hour after the call so the backstop can see it
   finished.
-- **Housekeeping:** the backend worktree carries the LOCAL ONLY edits uncommitted (licence, SSRF, action logs) and
-  a copied `.env`; neither is committed. `combat-ai-core-queue` commit `05ce0840` registers its queue only in the
+- **Housekeeping:** the LOCAL ONLY edits (licence, SSRF, action logs) live in `stash@{0}` of `../combat-ai-core`;
+  apply them to run locally, never commit them. Commit `05ce0840` registers its queue only in the
   next commit (`2addc1dd`), so build the branch as a whole. The worker repo still ignores `docs/`.
 - **Still as before:** evaluations wait for the 10-minute voice fallback (no per-turn clips, finding #7 in
   GAPS.md); not in scope here.
@@ -111,8 +111,8 @@ The old backend figure is if anything low: its audio backlog ran past the 150 s 
 ## 4. Running it locally
 
 ```bash
-scripts/backend.sh queue                                    # combat-ai-core-queue on :3002 (VOICE_SIM_RUNTIME=queue)
-SINGLE_DIR=../netra-voice-agent-queue scripts/isolated.sh up single --backend
+scripts/backend.sh queue                                    # ../combat-ai-core on feat/voice-sim-queue, :3002
+scripts/isolated.sh up single --backend
 scripts/run_one.sh <label> single <dataset-id> <agent-id> "<agent name>" "<note>"
 ```
 

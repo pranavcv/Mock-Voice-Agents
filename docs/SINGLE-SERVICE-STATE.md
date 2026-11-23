@@ -10,8 +10,8 @@ As of 2026-11-23. Context for starting new work on the voice simulation runtime 
 
 | Repo | Branch to work on | Checkout | Head | Base | Pushed |
 |---|---|---|---|---|---|
-| netra-voice-agent (worker) | `feat/queue-runtime` | worktree `../netra-voice-agent-queue` | `f84d7d1` | `origin/dev` @ `6a45489` (has Murf, Smallest AI) | no |
-| combat-ai-core (backend) | `feat/voice-sim-queue` | worktree `../combat-ai-core-queue` | `262ff160` | `origin/develop` @ `c25abca9` | no |
+| netra-voice-agent (worker) | `feat/queue-runtime` | `../netra-voice-agent` (checked out there) | `f84d7d1` | `origin/dev` @ `6a45489` (has Murf, Smallest AI) | no |
+| combat-ai-core (backend) | `feat/voice-sim-queue` | `../combat-ai-core` (checked out there) | `262ff160` | `origin/develop` @ `c25abca9` | no |
 | netra-voice-loadlab | `queue-runtime` | main checkout | (this doc) | `main` | no |
 
 Bases are as of the last fetch (2026-11-22). Fetch and rebase before opening PRs.
@@ -31,13 +31,15 @@ Bases are as of the last fetch (2026-11-22). Fetch and rebase before opening PRs
 
 **Local-only things to keep out of commits**
 
-- `../combat-ai-core-queue` has the LOCAL ONLY edits uncommitted: SSRF check off, licence guard off, action logs
-  on. They touch three files: `ssrf-url-validator.util.ts`, `on-prem.json`, `license.module.ts`.
-- It also has a copied `.env` with `LISTEN_LIVEKIT_*` added. `.env` is git-ignored.
-- `node_modules` is a symlink to the main checkout's (excluded through `.git/info/exclude`), as is
-  `loadlab-listen.ts`, a test helper.
+- The worktrees are gone (2026-11-23): both branches are checked out in the main folders.
+- The LOCAL ONLY dev edits (SSRF check off, licence guard off, action logs on) are `stash@{0}` in
+  `../combat-ai-core`. To run locally: `git stash apply stash@{0}`, then `git checkout -- <the three files>`
+  before committing.
+- `../combat-ai-core/.env` gained `LISTEN_LIVEKIT_URL/_API_KEY/_API_SECRET`, pointing at the load lab's
+  isolated LiveKit (`ws://172.30.0.10:7880`, devkey).
 - `../combat-ai-core/.env.bak-loadlab`: a backup of your `.env` from before the load test. It is untracked but
   **not ignored**, so a `git add .` would commit it.
+- `scripts/backend_listen.ts` (load-lab): the helper that calls the backend's listen service directly for tests.
 
 ---
 
@@ -274,8 +276,8 @@ worker. They can be deleted once the queue runtime has been live a while.
   stored. Add them to the DTO when something needs them.
 - **The evaluation still waits for the 10-minute voice fallback.** Reports carry no per-turn timing, so "No
   turns to split" appears (finding #7).
-- **Local run:** `scripts/backend.sh queue` (load-lab) starts this worktree with
-  `API_BASE_URL=http://host.docker.internal:3002`.
+- **Local run:** `scripts/backend.sh queue` (load-lab) starts `../combat-ai-core` (it must be on this branch) with
+  `API_BASE_URL=http://host.docker.internal:3002`. Apply the LOCAL ONLY stash first.
 
 ---
 
@@ -331,13 +333,13 @@ worker. They can be deleted once the queue runtime has been live a while.
 # backend (worktree) on :3002, queue runtime
 scripts/backend.sh queue
 # isolated env with the worker image built from the worktree, joined to the backend's Redis and MinIO
-SINGLE_DIR=../netra-voice-agent-queue scripts/isolated.sh up single --backend
+scripts/isolated.sh up single --backend
 # one run, logged under out/iso/ and in the ledger
 scripts/run_one.sh <label> single <dataset-id> <agent-id> "<agent name>" "<note>"
 # worker tests
-cd ../netra-voice-agent-queue && TEST_REDIS_URL=redis://127.0.0.1:16379/14 .venv/bin/python -m pytest -q
+cd ../netra-voice-agent && TEST_REDIS_URL=redis://127.0.0.1:16379/14 .venv/bin/python -m pytest -q
 # backend checks
-cd ../combat-ai-core-queue && npx tsc --noEmit -p tsconfig.json && npx jest src/voice-simulation
+cd ../combat-ai-core && npx tsc --noEmit -p tsconfig.json && npx jest src/voice-simulation
 ```
 
 IDs used in tests:

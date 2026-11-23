@@ -7,11 +7,11 @@ state of the machine, decisions, and what is next. Results are in [REPORT.md](RE
 
 **Update 2026-11-22 (afternoon IST): the single service is being built for production.** Queue dispatch (BullMQ),
 pub/sub live listen, the bridge's standard events and in-call S3 WAV recording are built on `feat/queue-runtime`
-(netra-voice-agent, worktree `../netra-voice-agent-queue`) and `feat/voice-sim-queue` (combat-ai-core, worktree
-`../combat-ai-core-queue`), and tested end to end with the mocks: see [QUEUE-RUNTIME.md](QUEUE-RUNTIME.md). The
+(netra-voice-agent, `../netra-voice-agent` (checked out there)) and `feat/voice-sim-queue` (combat-ai-core, worktree
+`../combat-ai-core`), and tested end to end with the mocks: see [QUEUE-RUNTIME.md](QUEUE-RUNTIME.md). The
 machine state below is from before; now the backend on :3002 is `scripts/backend.sh queue` and the isolated env is
-in backend mode with the single image `loadlab-sut/single:f84d7d125a` (`SINGLE_DIR=../netra-voice-agent-queue`).
-**Stopped 2026-11-22 evening** for a shutdown: backend off, isolated env `down --all` (volumes kept). To resume: `scripts/backend.sh queue`, then `SINGLE_DIR=../netra-voice-agent-queue scripts/isolated.sh up single --backend`.
+in backend mode with the single image `loadlab-sut/single:f84d7d125a` .
+**Stopped 2026-11-22 evening** for a shutdown: backend off, isolated env `down --all` (volumes kept). To resume: `scripts/backend.sh queue`, then `scripts/isolated.sh up single --backend`.
 
 ---
 
@@ -32,7 +32,7 @@ version (`feat/livecall`) is tested.
 Why audio matters: an earlier load test of the (shared-process) single service "worked" but the audio stuttered.
 
 **Where we are: tests done, final report written** ([REPORT.md](REPORT.md), recommendation: the single service).
-Both systems were brought to parity (custom websocket, Vapi, LiveKit agents; same report, recordings, end reasons,
+Both systems were brought to parity (custom websocket, Vapi, LiveKit agents; same,k report, recordings, end reasons,
 post-call state), real-agent runs were made (Vapi "Marlo-vapi", LiveKit "pranav loan agent"), the mock was made
 realistic (continuous audio + firehose events, within 10-20% of a real Vapi call), and an overnight campaign ran
 (product-path bursts, stutter waves, 30-minute soaks). One open item needs the user: an unattended Vapi call per
