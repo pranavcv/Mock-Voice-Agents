@@ -375,23 +375,4 @@ processing. The changes on that path are:
 
 ### What the single service lacks compared with the three services' develop
 
-Call behaviour is at parity (the single service matches the parity-fixed three services, which include develop's
-behaviour). The gaps are elsewhere:
-
-| Gap | Three services (develop) | Single service | Effort |
-|---|---|---|---|
-| **Persona mic frame size** | 40 ms frames (#11: ~45% less mic CPU) | 20 ms (`transport/base.py FRAME_SECONDS`) | small; re-measure after |
-| **CI gate** | lint, type check, unit, integration and container smoke tests before the ECR push | build and push only, no tests | small |
-| **Tooling** | `uv` + `pyproject.toml`, `ruff`, `pyright` | `requirements.txt`, `pytest` only; no linter or type checker | medium |
-| **Docs in the repo** | `docs/architecture.md`, `websocket-protocol.md`, `deploy.md` committed | `docs/` is git-ignored; known issues exist only on this laptop | small |
-| **Dev deployment (combat-infra `k8s/netra-services/voice-agent/dev`)** | (not in combat-infra) | Set up for the old HTTP worker. It needs: `REDIS_URL` (backend Redis, db 0), `WORKER_CONCURRENCY`, S3 access to `VOICE_AUDIO_STORAGE_BUCKET` (IRSA role), `terminationGracePeriodSeconds` > 3900 (now 120), memory sized per call (~64 MiB + ~300 MiB base; now 2 Gi limit), scaling on the queue (KEDA) rather than CPU HPA, and no ingress (no inbound calls now) | medium |
-| **Recorder diagnostics** | logs dropped mixer frames (#8) | the WAV writer pads gaps silently; no dropped-audio metric | small |
-| **Real LiveKit-agent call through the queue, two pods, load-lab driver in queue mode** | n/a | not yet tested or built | small–medium |
-| **Queue tests with Redis down** | n/a | `TEST_REDIS_URL` pointing at a stopped Redis hangs instead of failing | small |
-
-Not gaps, because the single service does not need them:
-
-- the recorder's MP3 encoding and CPU tweak (#10): the backend encodes;
-- disabling local inference for the agent server (#7): the single service has its own fork server;
-- `bridge.event` room publishing and participant outcome attributes: the events go into the report and the listen
-  room, and the backend follows the job.
+Moved to the single service repo: `netra-voice-agent/docs/GAPS.md` (branch `feat/queue-runtime`).
