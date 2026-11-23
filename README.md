@@ -97,7 +97,8 @@ python3 -m http.server 8099 --bind 127.0.0.1 -d tools
 
 - **Headphones:** use them, or its voice feeds back into your microphone.
 - **Address:** the page connects to `ws://172.30.0.20:8765/ws?profile=realistic`. Edit it to try another profile
-  from `profiles/aut.yaml`, e.g. `?profile=minimal`, or `&sr=8000` for 8 kHz.
+  from `profiles/aut.yaml`, e.g. `?profile=minimal`. Keep the 16 kHz default (no `sr=`): the page sends and plays
+  16 kHz audio.
 - **Why the local server:** browsers allow the microphone only on `localhost` or HTTPS, so the page must be served,
   not opened as a file.
 
