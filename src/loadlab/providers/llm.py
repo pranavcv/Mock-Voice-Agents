@@ -140,8 +140,9 @@ async def complete(
         )
 
     resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache"})
-    await resp.prepare(request)
     try:
+        # Inside the try: a client gone before the headers is the client closing, not a server error.
+        await resp.prepare(request)
         base = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": model}
 
         async def chunk(delta: dict[str, Any], finish_reason: str | None = None) -> None:

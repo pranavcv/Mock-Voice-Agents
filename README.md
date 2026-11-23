@@ -1,5 +1,7 @@
 # netra-voice-loadlab
 
+**Just want mock endpoints for simulations?** `docker compose -f docker/simulation-mocks/docker-compose.yml up -d --build` gives you the mock agent (`ws://<host>:8765/ws?profile=realistic`) and mock STT/LLM/TTS (`http://<host>:8766/v1`) in one container: see [docker/simulation-mocks/README.md](docker/simulation-mocks/README.md).
+
 Load-test the Netra voice simulation (netra-voice-agent, netra-bridge, netra-recorder) **without paying for providers**.
 Everything outside those three services is replaced by mocks that speak the real wire protocols, so the services run
 unmodified:

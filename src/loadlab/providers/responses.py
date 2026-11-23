@@ -147,7 +147,11 @@ async def responses(
         return web.json_response(final)
 
     resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache"})
-    await resp.prepare(request)
+    try:
+        # A client gone before the headers is the client closing, not a server error.
+        await resp.prepare(request)
+    except ConnectionResetError as exc:
+        raise ClientGone(resp) from exc
     seq = 0
 
     async def event(kind: str, **data: Any) -> None:

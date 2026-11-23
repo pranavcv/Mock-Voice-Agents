@@ -73,8 +73,10 @@ async def speech(
     resp = web.StreamResponse(
         headers={"Content-Type": "text/event-stream" if sse else CONTENT_TYPES[response_format]}
     )
-    await resp.prepare(request)
     try:
+        # Inside the try: a client that leaves before the headers go out (nva cancelling TTS as the call ends)
+        # fails right here, and that is the client closing, not a server error.
+        await resp.prepare(request)
         for i in range(0, len(audio), chunk):
             part = audio[i : i + chunk]
             if sse:
