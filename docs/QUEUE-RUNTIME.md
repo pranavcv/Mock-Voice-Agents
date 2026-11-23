@@ -92,7 +92,7 @@ The old backend figure is if anything low: its audio backlog ran past the 150 s 
 
 ## 3. Not tested, and what is left
 
-- **Real agents.** One real Vapi call (Marlo) through the queue passed. No real LiveKit-agent call yet.
+- **Real agents.** One real Vapi call (Marlo) and one real LiveKit-agent call (the loan agent on LiveKit Cloud) passed through the queue.
 - **Several worker pods.** One pod was tested. Pub/sub and the queue are built for many; a two-pod run is cheap.
 - **Load-lab driver.** Driver mode still posts to `/simulations`, which is gone; capacity waves in driver mode need
   the driver to enqueue jobs instead (planned, not done). The 40-call run through the backend covers capacity at

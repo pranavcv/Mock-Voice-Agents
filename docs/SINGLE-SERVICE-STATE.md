@@ -364,6 +364,7 @@ IDs used in tests:
 |---|---|---|
 | `rt-queue-single-20261123-143619` | `VOICE_SIM_RUNTIME=queue`, single service `5394cad` | queued → completed (10 turns) → WAV → session and denoised MP3; item `voice_runtime=queue` |
 | `rt-livekit-multi-20261123-144134` | `VOICE_SIM_RUNTIME=livekit`, three services `68ecbbe` (feat/standard-events) | dispatched into room `test-run-…` → completed (15 turns) → recorder MP3 processed; item `voice_runtime=livekit` |
+| `rt-queue-livekit-real-20261123-145603` | `VOICE_SIM_RUNTIME=queue`, single service `3a36dfc`, **real LiveKit agent** ("pranav loan agent", `loan-agent` on LiveKit Cloud, `voice-ai-eval/voice-agent`) | room created on the agent's project, agent dispatched and heard in 6.7 s, completed at its 2-minute limit (11 turns); transcript from the agent's own session events ("I'm here to assist you with loans…"); stereo WAV 115.9 s; MP3s written; room deleted |
 
 **The LiveKit path is unchanged from `develop`.** These files are byte-identical to `develop`: the room
 dispatcher, room service, webhook service, run-config store, room-finished check, post-processing and EOC
