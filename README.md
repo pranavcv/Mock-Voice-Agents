@@ -55,6 +55,31 @@ scripts/local-stack.sh down        # stop workers and mocks; `down --all` also s
 The backend's `.env` needs `LIVEKIT_URL=http://localhost:7880`, `LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=secret`
 and `VOICE_SIM_RECORDER_AGENT_NAME=netra-recorder`. Logs, PIDs and mock call records are in `.local-stack/`.
 
+## Both systems side by side (pair layout)
+
+Both systems run at once in the isolated environment, each on its own 2 cores with 3 GiB (the three services share
+theirs, as the single service's processes do). The backend's `VOICE_SIM_RUNTIME` decides which one gets calls.
+
+```bash
+# backend: ../combat-ai-core on feat/voice-sim-queue (apply its LOCAL ONLY stash to run it locally)
+scripts/runtime.sh queue                     # sets VOICE_SIM_RUNTIME in its .env and (re)starts it on :3002
+scripts/isolated.sh up pair --backend        # single service on cores 0-1, three services on 2-3, infra on 4-5
+scripts/runtime.sh livekit                   # switch: new calls go to the three services
+scripts/runtime.sh                           # show the current runtime
+scripts/isolated.sh status                   # containers, CPU sets, each system's memory against its limit
+scripts/run_one.sh <label> single|multi <dataset-id> <agent-id> "<agent name>" "<note>"   # a recorded run
+```
+
+Graphs: **http://127.0.0.1:13000** (Grafana, opens on "Systems: CPU and memory", no login to view):
+
+- CPU as % of each system's CPUs, and in logical CPUs;
+- memory used against the 3 GiB limit;
+- out-of-memory kills and CPU pressure;
+- the same per container.
+
+The numbers come from each system's cgroup slice (`loadlab cgroups`, the `cgroups` service), the same source as
+`docker stats`. Override the layout with `PAIR_SINGLE_CPUS`, `PAIR_MULTI_CPUS`, `PAIR_INFRA_CPUS` and `PAIR_MEM`.
+
 ## Development
 
 ```bash
