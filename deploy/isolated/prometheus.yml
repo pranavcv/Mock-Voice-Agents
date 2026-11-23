@@ -23,3 +23,7 @@ scrape_configs:
   # Single service: its own metrics (nva_single_*), from the main process.
   - job_name: single
     static_configs: [{ targets: ["single:9104"], labels: { service: netra-voice-agent-single } }]
+
+  # CPU and memory per system (slice) and per container: loadlab cgroups.
+  - job_name: cgroups
+    static_configs: [{ targets: ["cgroups:9105"] }]

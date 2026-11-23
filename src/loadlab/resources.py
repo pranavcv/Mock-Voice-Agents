@@ -66,9 +66,24 @@ def _pressure_some_total(path: Path) -> int:
     return 0
 
 
+_SCOPES: dict[str, Path] = {}
+
+
+def _scope(cid: str) -> Path:
+    """The container's cgroup: under system.slice, or under the slice its `cgroup_parent` names (the isolated
+    environment puts each system in a slice of its own, loadlabsingle.slice / loadlabthree.slice)."""
+    if cid in _SCOPES:
+        return _SCOPES[cid]
+    d = CGROUP_ROOT / f"docker-{cid}.scope"
+    if not d.is_dir():
+        d = next(CGROUP_ROOT.parent.glob(f"*.slice/docker-{cid}.scope"), d)
+    _SCOPES[cid] = d
+    return d
+
+
 def read(cid: str) -> dict[str, int] | None:
     """Raw counters of one container, or None if it is gone."""
-    d = CGROUP_ROOT / f"docker-{cid}.scope"
+    d = _scope(cid)
     try:
         mem = _kv(d / "memory.stat")
         return {

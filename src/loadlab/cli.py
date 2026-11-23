@@ -153,6 +153,13 @@ def cmd_resources(a: argparse.Namespace) -> None:
         print(json.dumps(resources.summarize(a.out, a.sut.split(",")), indent=2))
 
 
+def cmd_cgroups(a: argparse.Namespace) -> None:
+    from loadlab import cgroup_exporter
+
+    groups = dict(g.partition("=")[::2] for g in a.group)
+    cgroup_exporter.serve(a.port, groups, a.root, a.docker_socket or None)
+
+
 def cmd_audio(a: argparse.Namespace) -> None:
     from loadlab.audio_check import analyze
 
@@ -212,6 +219,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--sut", default="nva,bridge,recorder,single", help="services counted as the system under test"
     )
     s.set_defaults(func=cmd_resources)
+
+    s = sub.add_parser(
+        "cgroups", help="Prometheus exporter: CPU / memory per system slice and its containers"
+    )
+    s.add_argument("--port", type=int, default=9105)
+    s.add_argument(
+        "--group",
+        action="append",
+        default=[],
+        help="NAME=SLICE, e.g. single=loadlabsingle.slice (repeat); the slice's cgroup is read under --root",
+    )
+    s.add_argument("--root", type=Path, default=Path("/sys/fs/cgroup"))
+    s.add_argument("--docker-socket", default="/var/run/docker.sock", help="for container names; '' to skip")
+    s.set_defaults(func=cmd_cgroups)
 
     s = sub.add_parser("audio", help="find dropouts in the persona audio the mock saved (--save-audio)")
     s.add_argument("action", choices=["analyze"])

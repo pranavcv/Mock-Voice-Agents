@@ -1,10 +1,16 @@
-# The isolated test environment: both systems under test (SUT) get the same CPUs and the same memory budget, run one
-# at a time, against the same mocks and infrastructure on other CPUs. Driven by scripts/isolated.sh, which sets the
-# variables below (image tags from git commits, secrets from .isolated/env); do not run it by hand without them.
+# The isolated test environment: both systems under test (SUT) get the same CPUs and the same memory budget, against
+# the same mocks and infrastructure on other CPUs. Driven by scripts/isolated.sh, which sets the variables below
+# (image tags from git commits, secrets from .isolated/env, CPU sets per layout); do not run it by hand without them.
 #
-#   infra (always)   livekit, redis, minio, mock-aut, fake-openai, prometheus, grafana             on INFRA_CPUS
-#   profile multi    nva, bridge, recorder (netra-voice-subsystems)                                 on SUT_CPUS
-#   profile single   single (netra-voice-agent, process per call)                                   on SUT_CPUS
+#   infra (always)   livekit, redis, minio, mock-aut, fake-openai, prometheus, grafana, cgroups    on INFRA_CPUS
+#   profile multi    nva, bridge, recorder (netra-voice-subsystems)    slice loadlabthree.slice    on MULTI_CPUS
+#   profile single   single (netra-voice-agent, process per call)      slice loadlabsingle.slice   on SINGLE_CPUS
+#
+# Layouts (isolated.sh): `up single|multi` runs one system on SUT_CPUS (MULTI_CPUS = SINGLE_CPUS = SUT_CPUS); `up pair`
+# runs both at once on separate cores, each with 2 cores and 3 GiB, and the backend's VOICE_SIM_RUNTIME picks which one
+# gets the calls. Each system is one systemd slice (`cgroup_parent`): isolated.sh sets the slice's memory.max, so the
+# three services share one memory budget the way the single service's processes do, and `cgroups` (the exporter)
+# reads each slice's total for Prometheus and Grafana.
 #
 # Same for both systems: CPU set, total memory (SUT_MEM_TOTAL, split over the three services for multi), warm
 # processes per call slot (WARM_CALLS), log level, drain timeout, the Docker network, the mocks, and the call itself
@@ -106,6 +112,17 @@ services:
     environment: { PORT: "8766" }
 
 
+  # CPU and memory per system (slice) and per container, for Prometheus / Grafana. Reads the host's cgroup tree;
+  # the Docker socket only to name containers.
+  cgroups:
+    <<: *loadlab
+    user: "0:0"
+    command: ["cgroups", "--port", "9105", "--group", "single=loadlabsingle.slice",
+              "--group", "three=loadlabthree.slice"]
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
   prometheus:
     <<: *infra
     image: prom/prometheus:v2.55.1
@@ -122,6 +139,10 @@ services:
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?}
       GF_USERS_ALLOW_SIGN_UP: "false"
+      # Bound to 127.0.0.1 only: viewing needs no login; editing still needs admin.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/systems.json
     volumes:
       - ../grafana/provisioning:/etc/grafana/provisioning:ro
       - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
@@ -130,6 +151,8 @@ services:
   # --- system under test: three services (netra-voice-subsystems) -----------------------------------------------
   nva:
     <<: *sut
+    cpuset: ${MULTI_CPUS:?}
+    cgroup_parent: loadlabthree.slice
     profiles: [multi]
     image: loadlab-sut/nva:${SUBSYSTEMS_REV:-none}
     build: { context: "${SUBSYSTEMS_DIR:-../../../netra-voice-subsystems}/netra-voice-agent" }
@@ -142,6 +165,8 @@ services:
 
   bridge:
     <<: *sut
+    cpuset: ${MULTI_CPUS:?}
+    cgroup_parent: loadlabthree.slice
     profiles: [multi]
     image: loadlab-sut/bridge:${SUBSYSTEMS_REV:-none}
     build: { context: "${SUBSYSTEMS_DIR:-../../../netra-voice-subsystems}/netra-bridge" }
@@ -155,6 +180,8 @@ services:
 
   recorder:
     <<: *sut
+    cpuset: ${MULTI_CPUS:?}
+    cgroup_parent: loadlabthree.slice
     profiles: [multi]
     image: loadlab-sut/recorder:${SUBSYSTEMS_REV:-none}
     build: { context: "${SUBSYSTEMS_DIR:-../../../netra-voice-subsystems}/netra-recorder" }
@@ -173,11 +200,13 @@ services:
   # --- system under test: single service (netra-voice-agent, process per call) ----------------------------------
   single:
     <<: *sut
+    cpuset: ${SINGLE_CPUS:?}
+    cgroup_parent: loadlabsingle.slice
     profiles: [single]
     image: loadlab-sut/single:${SINGLE_REV:-none}
     build: { context: "${SINGLE_DIR:-../../../netra-voice-agent}" }
-    mem_limit: ${SUT_MEM_TOTAL:-6g}
-    memswap_limit: ${SUT_MEM_TOTAL:-6g}
+    mem_limit: ${SINGLE_MEM:-6g}
+    memswap_limit: ${SINGLE_MEM:-6g}
     environment:
       PORT: "8080"
       COMMON_ENCRYPTION_KEY: ${COMMON_ENCRYPTION_KEY:?}

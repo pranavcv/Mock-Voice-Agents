@@ -4,6 +4,9 @@
 #   scripts/isolated.sh build [multi|single|mocks|all]   build images from the checked-out commits (refuses dirty trees)
 #   scripts/isolated.sh up multi|single                  start the infra and that system (stops the other one)
 #   scripts/isolated.sh up multi|single --backend       same, but a local combat-ai-core (:3002) dispatches (UI runs)
+#   scripts/isolated.sh up pair --backend               BOTH systems at once, 2 cores + 3 GiB each; the backend's
+#                                                        VOICE_SIM_RUNTIME (scripts/runtime.sh) picks which gets calls
+#   scripts/isolated.sh limits                           re-apply the memory limits of the two system slices
 #   scripts/isolated.sh record start <label> | stop      record resources + the mock's per-call records (UI runs)
 #   scripts/isolated.sh status                           what runs, which commit, which CPUs and memory
 #   scripts/isolated.sh drive multi|single <label> [loadlab drive options...]   e.g. --steps 1,2 --hold 120
@@ -15,6 +18,12 @@
 # processes on this machine (IDE, browser, backend) are not pinned and can still land on the SUT cores: close what
 # you can before a measured run. Memory: SUT_MEM_TOTAL for the single service, split 50/25/25 over nva, bridge and
 # recorder for the three services.
+#
+# Pair layout (`up pair`): single service on cores 0-1 (0-1,6-7), three services on cores 2-3 (2-3,8-9), infra on
+# cores 4-5 (4-5,10-11); 3 GiB per system (PAIR_SINGLE_CPUS, PAIR_MULTI_CPUS, PAIR_INFRA_CPUS, PAIR_MEM override).
+# Each system is a systemd slice (loadlabsingle.slice, loadlabthree.slice) whose memory.max is the system's budget:
+# the three services share theirs as the single service's processes do. Graphs: Grafana http://127.0.0.1:13000
+# ("Systems: CPU and memory", no login needed to view).
 #
 # Images are tagged with each repo's commit, and `drive` writes the tags, CPU sets and limits into the run's
 # manifest.json, so every result says exactly what was tested. Secrets are generated once into .isolated/env.
@@ -34,6 +43,10 @@ export RUN_DIR="$ROOT/out/iso"
 export SUT_CPUS="${SUT_CPUS:-0-2,6-8}"
 export INFRA_CPUS="${INFRA_CPUS:-3-5,9-11}"
 export SUT_MEM_TOTAL="${SUT_MEM_TOTAL:-6g}"
+# One system at a time (default): both on SUT_CPUS. `up pair` writes its own layout into .isolated/layout.
+export SINGLE_CPUS="${SINGLE_CPUS:-$SUT_CPUS}" MULTI_CPUS="${MULTI_CPUS:-$SUT_CPUS}"
+export SINGLE_MEM="${SINGLE_MEM:-$SUT_MEM_TOTAL}" MULTI_MEM="${MULTI_MEM:-$SUT_MEM_TOTAL}"
+SLICE_SINGLE=loadlabsingle.slice SLICE_MULTI=loadlabthree.slice
 export WARM_CALLS="${WARM_CALLS:-2}"
 export SINK_PORT=8091
 export HOST_UID HOST_GID
@@ -66,6 +79,38 @@ secrets_env() {
 }
 
 mode() { cat "$STATE_DIR/mode" 2>/dev/null || echo driver; }
+
+layout() { [[ -f "$STATE_DIR/layout" ]] && echo pair || echo one; }
+
+load_layout() {  # the pair layout's CPU sets and memory, once `up pair` has written them
+  [[ -f "$STATE_DIR/layout" ]] && { set -a; source "$STATE_DIR/layout"; set +a; }
+  return 0
+}
+
+to_bytes() {  # 3g / 3072m -> bytes
+  case "$1" in
+    *g|*G) echo $(( ${1%[gG]} * 1024 * 1024 * 1024 )) ;;
+    *m|*M) echo $(( ${1%[mM]} * 1024 * 1024 )) ;;
+    *) die "memory must end in g or m: $1" ;;
+  esac
+}
+
+cmd_limits() {  # memory.max (and no swap) on each system slice: the system's whole budget
+  load_layout
+  local single multi
+  single="$(to_bytes "$SINGLE_MEM")"; multi="$(to_bytes "$MULTI_MEM")"
+  # The slices belong to systemd and need root to change: a throwaway privileged container writes them.
+  docker run --rm --privileged -v /sys/fs/cgroup:/sys/fs/cgroup alpine:3.20 sh -ec "
+    for pair in $SLICE_SINGLE=$single $SLICE_MULTI=$multi; do
+      d=/sys/fs/cgroup/\${pair%%=*}; [ -d \$d ] || continue
+      echo \${pair#*=} > \$d/memory.max; echo 0 > \$d/memory.swap.max
+    done" >/dev/null
+  local sl
+  for sl in "$SLICE_SINGLE" "$SLICE_MULTI"; do
+    [[ -d "/sys/fs/cgroup/$sl" ]] && say "limit" "$sl memory.max $(( $(cat "/sys/fs/cgroup/$sl/memory.max") / 1048576 )) MiB"
+  done
+  return 0
+}
 
 mem_split() {  # SUT_MEM_TOTAL (e.g. 6g, 6144m) -> NVA_MEM / BRIDGE_MEM / RECORDER_MEM in MiB, 50/25/25
   local total="$SUT_MEM_TOTAL" mib
@@ -103,7 +148,7 @@ dc() {
 
 cmd_build() {
   local what="${1:-all}"
-  secrets_env; mem_split; revs
+  load_layout; secrets_env; mem_split; revs
   case "$what" in
     mocks) dc build mock-aut ;;
     multi) say "build" "three services @ $(git -C "$SUBSYSTEMS_DIR" rev-parse --abbrev-ref HEAD) $SUBSYSTEMS_REV"
@@ -150,7 +195,7 @@ registered() { dc logs "$1" 2>/dev/null | grep -q "registered worker"; }
 
 cmd_up() {
   local system="${1:-}" flag="${2:-}"
-  [[ "$system" == multi || "$system" == single ]] || die "up multi | up single"
+  [[ "$system" == multi || "$system" == single || "$system" == pair ]] || die "up multi | up single | up pair"
   [[ -f "$STATE_DIR/recording" ]] && die "a recording is running: scripts/isolated.sh record stop first"
   mkdir -p "$STATE_DIR"
   if [[ "$flag" == --backend ]]; then
@@ -162,7 +207,21 @@ cmd_up() {
   else
     echo driver > "$STATE_DIR/mode"
   fi
-  secrets_env; mem_split; revs
+  if [[ "$system" == pair ]]; then
+    [[ "$flag" == --backend ]] || die "up pair needs --backend: the backend's VOICE_SIM_RUNTIME decides which system gets calls"
+    (umask 077; {
+      echo "SINGLE_CPUS=${PAIR_SINGLE_CPUS:-0-1,6-7}"
+      echo "MULTI_CPUS=${PAIR_MULTI_CPUS:-2-3,8-9}"
+      echo "INFRA_CPUS=${PAIR_INFRA_CPUS:-4-5,10-11}"
+      echo "SINGLE_MEM=${PAIR_MEM:-3g}"
+      echo "MULTI_MEM=${PAIR_MEM:-3g}"
+    } > "$STATE_DIR/layout")
+  else
+    rm -f "$STATE_DIR/layout"
+  fi
+  load_layout; secrets_env; mem_split; revs
+  # Pair: each of the three services may grow to the system's whole budget; the slice caps their sum.
+  [[ "$(layout)" == pair ]] && export NVA_MEM="$MULTI_MEM" BRIDGE_MEM="$MULTI_MEM" RECORDER_MEM="$MULTI_MEM"
   [[ -f "$CORPUS_DIR/manifest.json" ]] || die "no corpus at $CORPUS_DIR"
   mkdir -p "$RUN_DIR"
   local local_status; local_status="$("$ROOT/scripts/local-stack.sh" status 2>/dev/null || true)"
@@ -170,35 +229,47 @@ cmd_up() {
     say "local stack" "stopping it: it would compete for CPU"
     "$ROOT/scripts/local-stack.sh" down --all >/dev/null
   fi
-  ensure_images "$system"
+  if [[ "$system" == pair ]]; then ensure_images multi; ensure_images single
+  else ensure_images "$system"; fi
   if [[ "$system" == multi ]]; then dc --profile single stop "${SINGLE[@]}" 2>/dev/null || true
-  else dc --profile multi stop "${MULTI[@]}" 2>/dev/null || true; fi
+  elif [[ "$system" == single ]]; then dc --profile multi stop "${MULTI[@]}" 2>/dev/null || true; fi
   [[ "$(mode)" == backend ]] && say "mode" "backend: combat-ai-core :3002 dispatches; LiveKit on :7880 with its keys"
   say "infra" "livekit, redis, minio, mocks, monitoring on CPUs $INFRA_CPUS"
-  dc up -d --no-build --remove-orphans livekit redis minio mock-aut fake-openai prometheus grafana
+  dc up -d --no-build --remove-orphans livekit redis minio mock-aut fake-openai prometheus grafana cgroups
   wait_for "minio" 60 curl -sf http://127.0.0.1:19000/minio/health/live
   ensure_bucket
-  if [[ "$system" == multi ]]; then
-    say "sut" "three services @ $SUBSYSTEMS_REV on CPUs $SUT_CPUS (nva $NVA_MEM, bridge $BRIDGE_MEM, recorder $RECORDER_MEM)"
+  if [[ "$system" == multi || "$system" == pair ]]; then
+    say "sut" "three services @ $SUBSYSTEMS_REV on CPUs $MULTI_CPUS (slice $SLICE_MULTI $MULTI_MEM)"
     dc --profile multi up -d --no-build --force-recreate "${MULTI[@]}"
-    for s in "${MULTI[@]}"; do wait_for "$s" 90 registered "$s"; done
-  else
-    say "sut" "single service @ $SINGLE_REV on CPUs $SUT_CPUS ($SUT_MEM_TOTAL)"
+  fi
+  if [[ "$system" == single || "$system" == pair ]]; then
+    say "sut" "single service @ $SINGLE_REV on CPUs $SINGLE_CPUS (slice $SLICE_SINGLE $SINGLE_MEM)"
     dc --profile single up -d --no-build --force-recreate single
+  fi
+  cmd_limits
+  if [[ "$system" == multi || "$system" == pair ]]; then
+    for s in "${MULTI[@]}"; do wait_for "$s" 90 registered "$s"; done
+  fi
+  if [[ "$system" == single || "$system" == pair ]]; then
     wait_for "single service" 120 curl -sf http://127.0.0.1:18080/healthz
   fi
   cmd_status
 }
 
 cmd_down() {
-  secrets_env; mem_split; revs
+  load_layout; secrets_env; mem_split; revs
   dc --profile multi --profile single stop "${MULTI[@]}" "${SINGLE[@]}" 2>/dev/null || true
   [[ "${1:-}" == "--all" ]] && dc --profile multi --profile single down
   say "down" "${1:-system under test only}"
 }
 
+backend_runtime() {  # the backend's VOICE_SIM_RUNTIME (.env), as `queue` (single) or `livekit` (three services)
+  local v; v="$(grep -E '^VOICE_SIM_RUNTIME=' "$BACKEND_ENV" 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '"' | tr -d "'")"
+  [[ "$v" == livekit ]] && echo livekit || echo queue
+}
+
 cmd_status() {
-  secrets_env; mem_split; ALLOW_DIRTY=1 revs
+  load_layout; secrets_env; mem_split; ALLOW_DIRTY=1 revs
   docker ps -a --filter label=com.docker.compose.project=loadlab-iso \
     --format '{{.Label "com.docker.compose.service"}}\t{{.Image}}\t{{.Status}}' | sort | while IFS=$'\t' read -r svc img st; do
       local c="loadlab-iso-$svc-1" cpus mem
@@ -207,7 +278,16 @@ cmd_status() {
       [[ "$mem" == 0 ]] && mem="-" || mem="$(( mem / 1048576 ))MiB"
       printf '  %-12s %-34s cpus %-10s mem %-8s %s\n' "$svc" "$img" "$cpus" "$mem" "$st"
     done
-  printf '  mode: %s\n' "$(mode)"
+  printf '  mode: %s, layout: %s\n' "$(mode)" "$(layout)"
+  local sl
+  for sl in "$SLICE_SINGLE" "$SLICE_MULTI"; do
+    [[ -d "/sys/fs/cgroup/$sl" ]] || continue
+    local max cur; max="$(cat "/sys/fs/cgroup/$sl/memory.max")"; cur="$(cat "/sys/fs/cgroup/$sl/memory.current")"
+    [[ "$max" == max ]] && max="no limit" || max="$(( max / 1048576 )) MiB"
+    printf '  slice %-20s memory %5s MiB of %s\n' "$sl" "$(( cur / 1048576 ))" "$max"
+  done
+  [[ "$(mode)" == backend ]] && printf '  backend VOICE_SIM_RUNTIME: %s (scripts/runtime.sh queue|livekit)\n' "$(backend_runtime)"
+  printf '  graphs: http://127.0.0.1:13000 (Systems: CPU and memory)\n'
   [[ -f "$STATE_DIR/recording" ]] && printf '  recording into: %s\n' "$(cut -d' ' -f3 "$STATE_DIR/recording")"
   curl -sf -m 2 http://127.0.0.1:18080/healthz >/dev/null 2>&1 && printf '  single /healthz: %s\n' "$(curl -s http://127.0.0.1:18080/healthz)"
   printf '  checked out: subsystems %s (%s), single %s (%s), loadlab %s\n' \
@@ -235,7 +315,9 @@ PY
 
 write_manifest() {  # out, system, label, args...: what was tested, next to the results
   local out="$1" system="$2" label="$3"; shift 3
-  python3 -I - "$out/manifest.json" "$system" "$label" "$(mode)" "$SUT_CPUS" "$INFRA_CPUS" "$SUT_MEM_TOTAL" \
+  local cpus mem
+  [[ "$system" == single ]] && { cpus="$SINGLE_CPUS"; mem="$SINGLE_MEM"; } || { cpus="$MULTI_CPUS"; mem="$MULTI_MEM"; }
+  python3 -I - "$out/manifest.json" "$system" "$label" "$(mode)/$(layout)" "$cpus" "$INFRA_CPUS" "$mem" \
     "$NVA_MEM" "$BRIDGE_MEM" "$RECORDER_MEM" "$WARM_CALLS" "$@" <<'PY'
 import json, subprocess, sys
 out, system, label, mode, sut, infra, total, nva, bridge, rec, warm, *args = sys.argv[1:]
@@ -250,13 +332,15 @@ PY
 
 cmd_record() {  # start <label> | stop: resources and the mock's records while something else (the UI) starts calls
   local action="${1:-}"
-  secrets_env; mem_split; ALLOW_DIRTY=1 revs
+  load_layout; secrets_env; mem_split; ALLOW_DIRTY=1 revs
   case "$action" in
     start)
       local label="${2:-}"; [[ -n "$label" ]] || die "record start <label>"
       [[ -f "$STATE_DIR/recording" ]] && die "already recording into $(cut -d' ' -f3 "$STATE_DIR/recording"): record stop first"
       local system=multi
       [[ "$(docker inspect -f '{{.State.Running}}' loadlab-iso-single-1 2>/dev/null)" == true ]] && system=single
+      # Both up (pair): the one the backend sends calls to.
+      if [[ "$(layout)" == pair ]]; then [[ "$(backend_runtime)" == livekit ]] && system=multi || system=single; fi
       local out="$RUN_DIR/$label-$(date +%Y%m%d-%H%M%S)"
       mkdir -p "$out"
       write_manifest "$out" "$system" "$label" record
@@ -290,7 +374,7 @@ cmd_drive() {
   local system="${1:-}" label="${2:-}"
   [[ "$system" == multi || "$system" == single ]] && [[ -n "$label" ]] || die "drive multi|single <label> [drive options]"
   shift 2
-  secrets_env; mem_split; ALLOW_DIRTY=1 revs
+  load_layout; secrets_env; mem_split; ALLOW_DIRTY=1 revs
   [[ "$(mode)" == driver ]] || die "the environment is in backend mode (UI runs): scripts/isolated.sh up $system first"
   local svc; [[ "$system" == multi ]] && svc=nva || svc=single
   [[ "$(docker inspect -f '{{.State.Running}}' "loadlab-iso-$svc-1" 2>/dev/null)" == true ]] \
@@ -337,6 +421,7 @@ case "${1:-}" in
   record) cmd_record "${2:-}" "${3:-}" ;;
   down) cmd_down "${2:-}" ;;
   status) cmd_status ;;
+  limits) cmd_limits ;;
   drive) shift; cmd_drive "$@" ;;
-  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

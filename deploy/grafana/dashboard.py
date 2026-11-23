@@ -377,7 +377,183 @@ def build() -> dict[str, Any]:
     }
 
 
+# --- "Systems: CPU and memory": each system under test as a whole (its slice), from `loadlab cgroups` ---------------
+
+CPU_PCT = "100 * rate(loadlab_group_cpu_seconds_total[15s]) / on (group) loadlab_group_cpus"
+NAMES = {"single": "single service", "three": "three services"}
+
+
+def cpu_pct(group: str) -> str:
+    sel = f'{{group="{group}"}}'
+    return f"100 * rate(loadlab_group_cpu_seconds_total{sel}[15s]) / on (group) loadlab_group_cpus{sel}"
+
+
+def stat(
+    title: str, expr: str, x: int, y: int, *, unit: str, w: int = 4, red: float | None = None
+) -> dict[str, Any]:
+    steps: list[dict[str, Any]] = [{"color": "green", "value": None}]
+    if red is not None:
+        steps += [{"color": "orange", "value": red * 0.85}, {"color": "red", "value": red}]
+    return {
+        "type": "stat",
+        "id": _next_id(),
+        "title": title,
+        "datasource": DS,
+        "gridPos": {"h": 4, "w": w, "x": x, "y": y},
+        "fieldConfig": {
+            "defaults": {"unit": unit, "thresholds": {"mode": "absolute", "steps": steps}},
+            "overrides": [],
+        },
+        "options": {
+            "reduceOptions": {"calcs": ["lastNotNull"]},
+            "colorMode": "background",
+            "graphMode": "area",
+        },
+        "targets": [{"datasource": DS, "refId": "A", "expr": expr, "legendFormat": "__auto"}],
+    }
+
+
+def build_systems() -> dict[str, Any]:
+    panels: list[dict[str, Any]] = []
+    y = 0
+    panels.append(row("Now (each system: 2 cores, 3 GiB in the pair layout)", y))
+    y += 1
+    x = 0
+    for g in ("single", "three"):
+        panels += [
+            stat(f"{NAMES[g]}: CPU", cpu_pct(g), x, y, unit="percent", red=70),
+            stat(f"{NAMES[g]}: memory", f'loadlab_group_memory_bytes{{group="{g}"}}', x + 4, y, unit="bytes"),
+            stat(
+                f"{NAMES[g]}: memory %",
+                f'100 * loadlab_group_memory_bytes{{group="{g}"}} / loadlab_group_memory_limit_bytes{{group="{g}"}}',
+                x + 8,
+                y,
+                unit="percent",
+                red=90,
+            ),
+        ]
+        x += 12
+    y += 4
+    panels += [
+        stat("Calls in flight (mock agent)", "sum(loadlab_aut_active_calls)", 0, y, unit="short", w=6),
+        stat(
+            "Single service: calls in its processes",
+            "sum(nva_single_calls_in_flight)",
+            6,
+            y,
+            unit="short",
+            w=6,
+        ),
+        stat(
+            "Out-of-memory kills, single (this range)",
+            'increase(loadlab_group_oom_kills_total{group="single"}[$__range])',
+            12,
+            y,
+            unit="short",
+            w=6,
+            red=1,
+        ),
+        stat(
+            "Out-of-memory kills, three (this range)",
+            'increase(loadlab_group_oom_kills_total{group="three"}[$__range])',
+            18,
+            y,
+            unit="short",
+            w=6,
+            red=1,
+        ),
+    ]
+    y += 4
+    panels.append(row("Whole system over time", y))
+    y += 1
+    panels += [
+        ts(
+            "CPU used, % of the system's CPUs",
+            [(CPU_PCT, "{{group}}")],
+            0,
+            y,
+            unit="percent",
+            w=12,
+            h=9,
+            threshold=70,
+            description="100% = every CPU the system may use is busy (2 cores = 4 threads in the pair layout). In the "
+            "load test the audio stayed clean up to about 70%.",
+        ),
+        ts(
+            "Memory used vs limit",
+            [
+                ("loadlab_group_memory_bytes", "{{group}} used"),
+                ("loadlab_group_memory_limit_bytes", "{{group}} limit"),
+            ],
+            12,
+            y,
+            unit="bytes",
+            w=12,
+            h=9,
+            description="memory.current of the system's slice (all its containers) against the slice's memory.max. At "
+            "the limit the kernel reclaims cache first, then kills a process (see out-of-memory kills).",
+        ),
+    ]
+    y += 9
+    panels += [
+        ts(
+            "CPU in logical CPUs (cores x threads)",
+            [
+                ("rate(loadlab_group_cpu_seconds_total[15s])", "{{group}} used"),
+                ("loadlab_group_cpus", "{{group}} available"),
+            ],
+            0,
+            y,
+            w=12,
+            description="1.0 = one logical CPU fully busy. Two cores with hyper-threading are 4 logical CPUs.",
+        ),
+        ts(
+            "CPU pressure (time something waited for CPU)",
+            [("rate(loadlab_group_cpu_pressure_seconds_total[15s])", "{{group}}")],
+            12,
+            y,
+            unit="percentunit",
+            w=12,
+            description="Share of time at least one task in the system was runnable but waiting. Rising pressure is "
+            "the first sign of starved audio.",
+        ),
+    ]
+    y += 8
+    panels.append(row("Per container", y))
+    y += 1
+    panels += [
+        ts(
+            "CPU per container (logical CPUs)",
+            [("rate(loadlab_container_cpu_seconds_total[15s])", "{{group}} / {{container}}")],
+            0,
+            y,
+            w=12,
+        ),
+        ts(
+            "Memory per container",
+            [("loadlab_container_memory_bytes", "{{group}} / {{container}}")],
+            12,
+            y,
+            unit="bytes",
+            w=12,
+        ),
+    ]
+    return {
+        "uid": "loadlab-systems",
+        "title": "Systems: CPU and memory",
+        "tags": ["loadlab"],
+        "timezone": "browser",
+        "schemaVersion": 39,
+        "refresh": "5s",
+        "time": {"from": "now-30m", "to": "now"},
+        "panels": panels,
+    }
+
+
 if __name__ == "__main__":
     out = Path(__file__).parent / "dashboards" / "voice-load.json"
     out.write_text(json.dumps(build(), indent=1) + "\n")
+    print(f"wrote {out}")
+    out = Path(__file__).parent / "dashboards" / "systems.json"
+    out.write_text(json.dumps(build_systems(), indent=1) + "\n")
     print(f"wrote {out}")
