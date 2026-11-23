@@ -26,7 +26,12 @@ profiles:
     end_call_after_turns: 3
     end_call_p: 0.35
 
+  # Long calls: the persona never ends the call itself, so max duration (or max turns) does.
+  long-calls:
+    end_call_after_turns: 100000
+
 models:
+  loadlab-long: long-calls
   loadlab-fast: fast
   loadlab-slow: slow
   loadlab-flaky: flaky
