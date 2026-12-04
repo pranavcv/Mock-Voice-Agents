@@ -13,8 +13,8 @@ import pytest
 from pydantic import ValidationError
 
 from loadlab import corpus_build as cb
+from loadlab.agent.pacer import Downlink
 from loadlab.audio import rms_dbfs, wav_bytes, wav_duration_s
-from loadlab.aut.pacer import Downlink
 from loadlab.corpus import MANIFEST, Bucket, Corpus, CorpusError, Role, bucket_for, normalize_text, pcm_key
 from loadlab.dist import LogNormal
 from loadlab.vad import EnergyVad, VadEvent
@@ -121,12 +121,12 @@ def test_corpus_loads_only_requested_formats(corpus_dir: Path, aut_corpus: Corpu
         Corpus.load(corpus_dir / "missing", {Role.AUT: []})
 
 
-def test_corpus_lookup_by_text_and_duration(provider_corpus: Corpus) -> None:
-    clip = provider_corpus.clips(Role.PERSONA)[3]
-    assert provider_corpus.by_text(Role.PERSONA, "  " + clip.text.upper() + "!! ") == clip
-    near = provider_corpus.nearest_duration(Role.PERSONA, clip.duration_s, key="x")
-    assert near == provider_corpus.nearest_duration(Role.PERSONA, clip.duration_s, key="x")  # deterministic
-    durations = sorted(c.duration_s for c in provider_corpus.clips(Role.PERSONA))
+def test_corpus_lookup_by_text_and_duration(models_corpus: Corpus) -> None:
+    clip = models_corpus.clips(Role.PERSONA)[3]
+    assert models_corpus.by_text(Role.PERSONA, "  " + clip.text.upper() + "!! ") == clip
+    near = models_corpus.nearest_duration(Role.PERSONA, clip.duration_s, key="x")
+    assert near == models_corpus.nearest_duration(Role.PERSONA, clip.duration_s, key="x")  # deterministic
+    durations = sorted(c.duration_s for c in models_corpus.clips(Role.PERSONA))
     assert abs(near.duration_s - clip.duration_s) <= durations[-1] - durations[0]
     assert normalize_text("Hello,  World!") == "hello, world"
 
@@ -145,28 +145,6 @@ def test_trim_and_normalize() -> None:
     trimmed = cb.trim(audio, 16000)
     assert 8000 <= trimmed.size <= 8000 + 2 * 800 + 160
     assert cb._dbfs(cb.normalize(trimmed[2000:6000])) == pytest.approx(cb.TARGET_DBFS, abs=0.5)
-
-
-def test_dailytalk_reader(tmp_path: Path) -> None:
-    root = tmp_path / "dailytalk"
-    (root / "data" / "0").mkdir(parents=True)
-    meta = {
-        "0": {
-            "0": {"speaker": 0, "text": "Hi there."},
-            "1": {"speaker": 1, "text": "Hello."},
-            "2": {"speaker": 0, "text": ""},
-        }
-    }
-    (root / "metadata.json").write_text(json.dumps(meta))
-    for name in ("0_0_d0", "1_1_d0", "2_0_d0"):
-        (root / "data" / "0" / f"{name}.wav").write_bytes(wav_bytes(tone(1.0), RATE))
-    refs = cb.dailytalk(tmp_path)
-    assert [(r.speaker, r.text) for r in refs] == [("0", "Hi there."), ("1", "Hello.")]
-    audio, rate = refs[0].load()
-    assert rate == RATE and audio.size == RATE
-
-
-# --- pacer ----------------------------------------------------------------------------------------------------
 
 
 class VirtualTime:

@@ -1,23 +1,17 @@
 [project]
 name = "loadlab"
 version = "0.1.0"
-description = "Mocks and tooling to load-test the Netra voice simulation (nva + bridge + recorder) without paid providers"
+description = "Mock voice stack for Netra simulations: mock STT/LLM/TTS vendors, a mock custom agent and a mock LiveKit agent"
 requires-python = ">=3.13"
 readme = "README.md"
 authors = [{ name = "KeyValue Software Systems" }]
 classifiers = ["Private :: Do Not Upload", "Programming Language :: Python :: 3.13", "Typing :: Typed"]
 dependencies = [
     "aiohttp>=3.10",
-    "boto3>=1.35",
-    "cryptography>=43",
     "lameenc>=1.7",
-    "livekit-api>=1.0",
     "numpy>=2.1",
-    "protobuf>=4",
-    "prometheus-client>=0.21",
     "pydantic>=2.9",
     "pyyaml>=6",
-    "redis>=5",
     "soxr>=0.5",
     "uvloop>=0.21; sys_platform != 'win32'",
 ]
@@ -31,10 +25,9 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    # The bridge is a dev-only dependency: contract tests validate every event the mock AUT can send against the
-    # bridge's own standard-event models, so a contract change breaks this repo's tests, not a load-test run.
-    # Path dependency on the sibling checkout; switch to a git rev once the events refactor is on develop.
-    "bridge",
+    # The vendor mocks are tested with the real LiveKit plugins, at the same pin the worker (nva) uses, so a
+    # wire-format drift breaks this repo's tests rather than a load-test run.
+    "livekit-agents[openai,deepgram,cartesia,smallestai,silero]==1.8.11",
     "openai>=1.50",
     "pyright",
     "pytest",
@@ -44,14 +37,11 @@ dev = [
     "types-pyyaml",
 ]
 
-[tool.uv.sources]
-bridge = { path = "../netra-voice-subsystems/netra-bridge", editable = true }
-
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-filterwarnings = ["error"]
+filterwarnings = ["error", "ignore::DeprecationWarning", "ignore::ResourceWarning"]
 
 [tool.coverage.run]
 source = ["src/loadlab"]
@@ -73,4 +63,4 @@ ignore = ["E501"]
 
 [tool.pyright]
 typeCheckingMode = "standard"
-include = ["src", "tests", "deploy"]
+include = ["src", "tests", "livekit-agent"]

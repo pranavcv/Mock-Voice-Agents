@@ -1,0 +1,12 @@
+# The local LiveKit server, for runs where nva and the mock LiveKit agent are both on this machine. Keys come from
+# LIVEKIT_KEYS in the environment ("<key>: <secret>"). Dev pods cannot use it: its media needs UDP 7882 (or TCP
+# 7881) on an address they can reach, and ngrok carries neither. For dev, point the agent at LiveKit Cloud.
+port: 7880
+bind_addresses:
+  - 0.0.0.0
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+logging:
+  level: info

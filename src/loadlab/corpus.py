@@ -141,6 +141,10 @@ class Corpus:
     def clips(self, role: Role) -> list[Clip]:
         return list(self._by_role[role])
 
+    def loaded_keys(self, clip: Clip) -> set[str]:
+        """The formats of `clip` held in memory (a subset of `clip.files`)."""
+        return {key for key in clip.files if (clip.id, key) in self._data}
+
     def audio(self, clip: Clip, key: str) -> bytes:
         try:
             return self._data[(clip.id, key)]

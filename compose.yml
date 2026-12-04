@@ -1,0 +1,89 @@
+# The whole mock stack. `docker compose up -d --build` starts everything but the tunnel;
+# `docker compose --profile tunnel up -d` adds ngrok. Settings come from .env (copy .env.example). HOW_TO_USE.md
+# has the details.
+name: loadlab
+
+x-image: &loadlab-image
+  image: loadlab:latest
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+  restart: unless-stopped
+  environment: &loadlab-env
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+services:
+  # 1. Mock STT / LLM / TTS vendors.
+  models:
+    <<: *loadlab-image
+    command: ["models"]
+    environment:
+      <<: *loadlab-env
+      LOADLAB_VENDORS: ${LOADLAB_VENDORS:-openai,deepgram,cartesia,smallest}
+    ports: ["127.0.0.1:8766:8766"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8766/healthz', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      start_period: 30s
+
+  # 2. Mock custom (websocket) agent; it talks to the models like a real agent.
+  ws-agent:
+    <<: *loadlab-image
+    command: ["agent"]
+    environment:
+      <<: *loadlab-env
+      MODELS_URL: http://models:8766/openai/v1
+      LOADLAB_AGENT_TOKEN: ${AGENT_TOKEN:?set AGENT_TOKEN in .env}
+    ports: ["127.0.0.1:8765:8765"]
+    depends_on: [models]
+
+  # 3. Local LiveKit server (local runs only; see HOW_TO_USE.md for dev).
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    command: ["--config", "/etc/livekit.yaml"]
+    network_mode: host
+    environment:
+      LIVEKIT_KEYS: "${LOCAL_LIVEKIT_KEY:-devkey}: ${LOCAL_LIVEKIT_SECRET:-secret-that-is-at-least-32-chars-long}"
+    volumes: ["./livekit/livekit.yaml:/etc/livekit.yaml:ro"]
+    restart: unless-stopped
+
+  # 4. Mock LiveKit agent: the local server by default, or a LiveKit Cloud project for dev (LIVEKIT_* in .env).
+  lk-agent:
+    image: loadlab-livekit-agent:latest
+    build: ./livekit-agent
+    network_mode: host
+    environment:
+      LIVEKIT_URL: ${LIVEKIT_URL:-ws://localhost:7880}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-devkey}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-secret-that-is-at-least-32-chars-long}
+      MODELS_URL: http://localhost:8766
+      AGENT_NAME: ${LK_AGENT_NAME:-loadlab-agent}
+      AGENT_STT: ${LK_AGENT_STT:-openai}
+      AGENT_TTS: ${LK_AGENT_TTS:-openai}
+      SPEAK_FIRST: ${LK_AGENT_SPEAK_FIRST:-agent}
+      OPENBLAS_NUM_THREADS: "1"
+    depends_on: [models]
+    restart: unless-stopped
+
+  # 5. The one door (path routing) ...
+  gateway:
+    image: nginx:1.27-alpine
+    environment:
+      PATH_SECRET: ${PATH_SECRET:?set PATH_SECRET in .env}
+      AGENT_TOKEN: ${AGENT_TOKEN:?set AGENT_TOKEN in .env}
+    volumes: ["./gateway/default.conf.template:/etc/nginx/templates/default.conf.template:ro"]
+    ports: ["127.0.0.1:8780:8780"]
+    depends_on: [models, ws-agent]
+    restart: unless-stopped
+
+  # ... and the tunnel through it.
+  ngrok:
+    image: ngrok/ngrok:3
+    profiles: ["tunnel"]
+    command: ["http", "gateway:8780", "--url", "${NGROK_DOMAIN:?set NGROK_DOMAIN in .env}", "--log", "stdout"]
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:?set NGROK_AUTHTOKEN in .env}
+    ports: ["127.0.0.1:4040:4040"]
+    depends_on: [gateway]
+    restart: unless-stopped

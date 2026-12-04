@@ -1,0 +1,35 @@
+# Mock agent profiles. Pick one with `?profile=<name>` on the agent's websocket URL; query parameters
+# (sr, greet, events, silence, tool_p, endpoint_ms) override fields per call. Fields: src/loadlab/agent/profiles.py.
+
+# A well-behaved agent: greets, answers through the mock STT/LLM/TTS, sometimes runs a tool, and hangs up when
+# its LLM decides the conversation is over.
+default:
+  events: realistic
+
+# The same agent under the name existing Netra agents are configured with (`?profile=realistic`).
+realistic:
+  events: realistic
+
+# What a bare-bones custom agent sends: audio and final transcripts.
+minimal:
+  events: minimal
+  tool_call_p: 0.0
+
+# No transcripts at all: nva builds the report from its own transcription of the agent.
+no-transcripts:
+  events: none
+  tool_call_p: 0.0
+
+# The caller speaks first.
+caller-first:
+  greet: false
+
+# A phone line: 8 kHz, silence frames between utterances.
+telephony:
+  sample_rate: 8000
+  silence: fill
+
+# A 48 kHz agent with a continuous downlink.
+hd:
+  sample_rate: 48000
+  silence: fill

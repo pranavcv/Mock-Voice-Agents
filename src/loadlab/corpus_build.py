@@ -1,24 +1,17 @@
-"""Build the speech corpus: pre-rendered clips + manifest.json, so the servers never decode or resample at call time.
+"""Build the speech corpus: pre-rendered clips + manifest.json, so the servers never decode at call time.
 
-    loadlab corpus build --source dailytalk --input raw/dailytalk --out corpus-data
-    loadlab corpus build --source generic   --input raw/my-wavs   --out corpus-data
-    loadlab corpus build --source synthetic --out corpus-data        # tests/CI only: NOT speech
+    loadlab corpus build --source librispeech --input raw/LibriSpeech --out corpus-data
+    loadlab corpus build --source synthetic --out corpus-data      # tests only: NOT speech
 
 Sources:
-- `dailytalk` (default; CC-BY-SA 4.0, https://github.com/keonlee9420/DailyTalk): `metadata.json`
-  (`{dialog: {utt: {speaker, text, ...}}}`) and `data/**/{utt}_{speaker}_d{dialog}.wav`. Speaker 0 becomes the AUT
-  voice, speaker 1 the persona voice (`--aut-speaker` swaps them), so the stereo recording sounds like two people.
-- `generic`: `**/*.wav`, each with a transcript beside it (`x.txt`, `x.lab` or `x.normalized.txt`); the speaker is the
-  wav's parent directory. Speakers are split alternately between the two roles. LibriTTS-R fits this layout.
-- `librispeech`: `**/*.trans.txt` + `*.flac` (needs ffmpeg). Read speech, CC BY 4.0, direct download.
-- `synthetic`: harmonic tones with a syllable envelope. Exercises the plumbing only: nva's Silero VAD is trained on
-  speech and may not trigger on it.
+- `librispeech`: `**/*.trans.txt` + `*.flac` (needs ffmpeg). Read speech, CC BY 4.0, a direct download. Speakers
+  are split alternately between the two voices (agent and caller), so a call sounds like two people.
+- `synthetic`: harmonic tones with a syllable envelope, for tests.
 
-Per clip: down-mix, trim leading/trailing silence (keep 50 ms), normalise to -20 dBFS RMS (peaks capped at -1 dBFS),
-render s16le PCM at 8/16/24/48 kHz and a 24 kHz 64 kbps MP3. "Monologues" (one speaker's turns from one dialog joined
-with 300 ms pauses, 15-40 s) stress the buffers and the recorder.
+Per clip: trim leading/trailing silence (keep 50 ms), normalise to -20 dBFS RMS (peaks capped at -1 dBFS), render
+s16le PCM at 8/16/24/48 kHz and, for the caller's voice, a 24 kHz 64 kbps MP3.
 
-The audio is never committed: build it once, store it in a bucket, mount it into the containers.
+The audio is never committed: the Docker image builds it, or build it once locally.
 """
 
 from __future__ import annotations
@@ -28,7 +21,6 @@ import math
 import random
 import shutil
 import subprocess
-import wave
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -61,11 +53,8 @@ PAUSE_S = 0.3
 TRIM_PAD_S = 0.05
 
 CREDITS = {
-    "dailytalk": "DailyTalk: Keon Lee et al., ICASSP 2023, https://github.com/keonlee9420/DailyTalk, CC BY-SA 4.0 "
-    "(https://creativecommons.org/licenses/by-sa/4.0/).",
     "librispeech": "LibriSpeech: Panayotov et al., ICASSP 2015, https://www.openslr.org/12, CC BY 4.0 "
     "(https://creativecommons.org/licenses/by/4.0/).",
-    "generic": "Your own recordings: check their licence before sharing this corpus.",
     "synthetic": "Generated tones; no third-party audio.",
 }
 ATTRIBUTION = """Audio and transcripts derived from: {credit}
@@ -93,52 +82,6 @@ class Clean:
 
 
 # --- reading --------------------------------------------------------------------------------------------------
-
-
-def read_wav(path: Path) -> tuple[np.ndarray, int]:
-    with wave.open(str(path), "rb") as w:
-        rate = w.getframerate()
-        channels = w.getnchannels()
-        width = w.getsampwidth()
-        raw = w.readframes(w.getnframes())
-    if width != 2:
-        raise ValueError(f"{path.name}: only 16-bit WAV is supported")
-    samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
-    if channels > 1:
-        samples = samples.reshape(-1, channels).mean(axis=1)
-    return samples, rate
-
-
-def dailytalk(root: Path) -> list[Ref]:
-    if not (root / "metadata.json").exists() and (root / "dailytalk" / "metadata.json").exists():
-        root = root / "dailytalk"
-    meta = json.loads((root / "metadata.json").read_text())
-    wavs = {p.stem: p for p in (root / "data").rglob("*.wav")}
-    refs: list[Ref] = []
-    for dialog, turns in meta.items():
-        for utt, info in turns.items():
-            path = wavs.get(f"{utt}_{info['speaker']}_d{dialog}")
-            text = str(info.get("text") or "").strip()
-            if path is not None and text:
-                refs.append(Ref(str(info["speaker"]), str(dialog), int(utt), text, partial(read_wav, path)))
-    return refs
-
-
-def _transcript_for(wav: Path) -> str | None:
-    for suffix in (".normalized.txt", ".txt", ".lab"):
-        candidate = wav.with_name(wav.stem + suffix)
-        if candidate.exists():
-            return candidate.read_text().strip() or None
-    return None
-
-
-def generic(root: Path) -> list[Ref]:
-    refs: list[Ref] = []
-    for order, path in enumerate(sorted(root.rglob("*.wav"))):
-        text = _transcript_for(path)
-        if text:
-            refs.append(Ref(path.parent.name, path.parent.name, order, text, partial(read_wav, path)))
-    return refs
 
 
 def read_with_ffmpeg(path: Path) -> tuple[np.ndarray, int]:

@@ -1,0 +1,25 @@
+# How fast the mock models answer, picked per request by the `model` name. Real model names (gpt-4o-mini,
+# whisper-1, nova-3, sonic-2, pulse, ...) get `default`. Fields: src/loadlab/models/profiles.py.
+profiles:
+  default: {}
+
+  # When only nva's own cost matters: vendors answer about as fast as they can.
+  fast:
+    llm_ttft: {median_ms: 150, p95_ms: 300, max_ms: 1000}
+    llm_tokens_per_s: [80, 120]
+    tts_ttfb: {median_ms: 100, p95_ms: 200, max_ms: 800}
+    stt_base: {median_ms: 80, p95_ms: 200, max_ms: 800}
+
+  # Calls that end early: the caller may hang up from its third turn.
+  short-calls:
+    end_call_after_turns: 3
+    end_call_p: 0.35
+
+  # The caller never hangs up itself, so max turns or max duration ends the call.
+  long-calls:
+    end_call_after_turns: 100000
+
+models:
+  loadlab-fast: fast
+  loadlab-short: short-calls
+  loadlab-long: long-calls
