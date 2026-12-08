@@ -123,7 +123,8 @@ Check it registered: `docker compose logs lk-agent | grep "registered worker"`.
   `loadlab-short` (calls end early), `loadlab-long` (the caller never hangs up).
 - **Mock agent profiles** (`profiles/agent.yaml`), picked with `?profile=`: `default`/`realistic`, `minimal`
   (audio + final transcripts only), `no-transcripts`, `caller-first`, `telephony` (8 kHz, silence frames), `hd`
-  (48 kHz). Query parameters override per call: `sr`, `greet`, `events`, `silence`, `tool_p`, `endpoint_ms`.
+  (48 kHz), `no-started` (no `call.started`: nva assumes 16 kHz and starts the call at the first audio frame).
+  Query parameters override per call: `sr`, `greet`, `started`, `events`, `silence`, `tool_p`, `endpoint_ms`.
 
 ## Watching a run
 

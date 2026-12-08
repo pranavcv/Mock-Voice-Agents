@@ -39,6 +39,7 @@ class AgentProfile(BaseModel):
     name: str = "default"
     sample_rate: int = 16000
     greet: bool = True  # the agent speaks first
+    started: bool = True  # sends call.started; off, nva assumes 16 kHz and starts the call at the first audio
     events: EventLevel = EventLevel.REALISTIC
     silence: Silence = Silence.NONE
     endpoint_ms: int = Field(default=700, ge=100, le=5000)  # quiet that ends the caller's turn
@@ -59,6 +60,7 @@ class ProfileError(ValueError):
 QUERY_FIELDS: dict[str, tuple[str, Any]] = {
     "sr": ("sample_rate", int),
     "greet": ("greet", lambda s: s.lower() in {"1", "true", "yes"}),
+    "started": ("started", lambda s: s.lower() in {"1", "true", "yes"}),
     "events": ("events", EventLevel),
     "silence": ("silence", Silence),
     "tool_p": ("tool_call_p", float),

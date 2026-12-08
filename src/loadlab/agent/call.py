@@ -90,7 +90,8 @@ class AgentCall:
     # --- lifecycle ----------------------------------------------------------------------------------------------
 
     async def run(self) -> None:
-        await self._emit.send(ev.call_started(self._rec.session_id, self._rate))
+        if self._p.started:
+            await self._emit.send(ev.call_started(self._rec.session_id, self._rate))
         downlink = asyncio.create_task(self._downlink.run(), name="downlink")
         reader = asyncio.create_task(self._reader(), name="reader")
         talk = asyncio.create_task(self._conversation(), name="conversation")

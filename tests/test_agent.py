@@ -136,6 +136,7 @@ def test_profiles_resolve_with_query_overrides() -> None:
     assert book.resolve({}).name == "default"
     p = book.resolve({"profile": "fast", "sr": "8000", "greet": "false", "events": "minimal"})
     assert (p.sample_rate, p.greet, p.events) == (8000, False, EventLevel.MINIMAL)
+    assert book.resolve({"started": "false"}).started is False
     with pytest.raises(ProfileError):
         book.resolve({"sr": "11025"})
     with pytest.raises(ProfileError):
