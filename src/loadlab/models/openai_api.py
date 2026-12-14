@@ -230,7 +230,8 @@ def _response_object(body: dict[str, Any], output: list[dict[str, Any]]) -> dict
         "tools": body.get("tools") or [],
         "usage": {
             "input_tokens": inp,
-            "input_tokens_details": {"cached_tokens": 0},
+            # livekit-agents reads cache_write_tokens into a required int: omit it and the persona's turn dies.
+            "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
             "output_tokens": out,
             "output_tokens_details": {"reasoning_tokens": 0},
             "total_tokens": inp + out,

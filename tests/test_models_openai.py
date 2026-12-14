@@ -198,8 +198,10 @@ async def test_responses_api_text_and_structured_output(client: openai.AsyncOpen
     call = tool.output[0]
     assert call.type == "function_call" and json.loads(call.arguments)["kind"] == "a"
     stream = await client.responses.create(model="gpt-4o-mini", input="x", stream=True)
-    kinds = [event.type async for event in stream]
-    assert kinds[0] == "response.created" and kinds[-1] == "response.completed"
+    events = [event async for event in stream]
+    assert events[0].type == "response.created" and events[-1].type == "response.completed"
+    # nva's persona (livekit-agents) needs this field; without it every LiveKit call fails on turn one.
+    assert events[-1].response.usage.input_tokens_details.cache_write_tokens == 0
 
 
 async def test_v1_alias_and_unknown_routes(engine: Engine) -> None:
